@@ -42,9 +42,9 @@ Existing compatible v0.5/v0.6 UV data can be retained, or refreshed using the in
 
 Direct image URLs must return supported image bytes over public HTTPS, not HTML. DNS preflight checks are best-effort; enforce network egress restrictions independently. Existing configuration values may override new defaults.
 
-The maintainer reports successful live server testing of v0.8.2 Creative Studio. Test compatibility with your own deployed Rust/Oxide build before broad deployment. To enable ordinary player access, grant the use permission to the default group. Existing configs and model data remain compatible. Test native application, target isolation, undo/redo, restart persistence, permissions and RCON before production deployment.
+The maintainer reports successful live server testing of v0.8.3 Creative Studio. Test compatibility with your own deployed Rust/Oxide build before broad deployment. Choose custom-import access, native-only access, or both using the independent permissions in [PERMISSIONS.md](PERMISSIONS.md). Existing configs and model data remain compatible. Test native application, target isolation, undo/redo, restart persistence, permissions and RCON before production deployment.
 
-## Upgrading to Creative Studio v0.8.2
+## Upgrading to Creative Studio v0.8.3
 
 Replace only the C# plugin if compatible model data is already installed. Existing configuration is migrated; review the new editor, source-memory, layer and backup limits. Keep draft data and moderation history private and include them in server backups. `EnableNative3D` defaults to false; Creative Studio does not need native mode.
 
@@ -52,6 +52,20 @@ Replace only the C# plugin if compatible model data is already installed. Existi
 
 `PreloadVisualMaps` defaults to `true`; the eight visual maps are processed asynchronously and retained subject to the configured cache budget. `PickerButtonsPerFrame` defaults to `48` (allowed range 16–96), limiting picker delivery per server frame. Keep the default Balanced profile initially. Use `/tsil perf` as a moderator to inspect loading failures, cache usage, CUI times and pending editor work. `/tsil cache warm` queues all eight views. `/tsil cache clear` clears the shared cache; open editors retain their references. Test cold and warm editor opening on a staging server. Existing model files are unchanged.
 
+## Native-only server setup
+
+For native-only player access, set `"EnableNative3D": true` in `oxide/config/TattooSignArtist.json`, reload the plugin, and run:
+
+```text
+oxide.revoke group default tattoosignartist.use
+oxide.grant group default tattoosignartist.native.use
+oxide.grant group admin tattoosignartist.admin
+```
+
+Players can then open their own native editor using `/tattoo` or `/tsil native` without custom image importing. Check individual grants and inherited group permissions as well. Rust administrators may still use custom imports under the existing configurable exemption; personal native editing always requires the explicit native permission, including for Rust administrators. Moderators retain remote editing and moderation through `tattoosignartist.admin`. Grant `tattoosignartist.native.use` separately to any moderators who also need personal native editing.
+
+Existing native users must be granted the new permission explicitly when upgrading; no permissions are automatically migrated. Existing model data remains compatible.
+
 ## Experimental native 3D
 
-Set `EnableNative3D` to `true` in the generated configuration and reload on a staging server. Use `/tsil native` or `/tsil admin native <player>`. The server assembly used for development exposes `BasePlayer.StartTattooSession(BasePlayer artist)`, `TattooArtist`, and `RequestEndTattooSession()`. Test compatibility against the deployed build. Native mode is separate from custom PNG placement; keep the existing model data for that editor.
+Set `EnableNative3D` to `true` in the generated configuration and reload on a staging server. Use `/tattoo` or `/tsil native` with `tattoosignartist.native.use`, or `/tsil admin native <player>` with `tattoosignartist.admin`. The server assembly used for development exposes `BasePlayer.StartTattooSession(BasePlayer artist)`, `TattooArtist`, and `RequestEndTattooSession()`. Test compatibility against the deployed build. Native mode is separate from custom PNG placement; keep the existing model data for that editor.
