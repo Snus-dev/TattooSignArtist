@@ -37,6 +37,64 @@ The Creative Studio build has been tested on a live Rust server by the maintaine
 
 Use `/tsil gui` to open Creative Studio. Existing model data remains compatible.
 
+## Screenshots
+
+Real in-game screenshots of TattooSignArtist's placement workflow, moderation tools and optional native Rust tattoo editor.
+
+<details>
+<summary><strong>Creative Studio — visual tattoo placement</strong></summary>
+
+![Creative Studio editor](docs/images/creative-studio.webp)
+
+Place custom artwork on a body preview, adjust its scale, rotation, opacity and position, and manage staged layers before applying.
+
+</details>
+
+<details>
+<summary><strong>Admin Studio — remote visual editing</strong></summary>
+
+![Admin Studio](docs/images/admin-studio.webp)
+
+Moderators can use the visual placement tools on a selected player, with the target identified in the editor.
+
+</details>
+
+<details>
+<summary><strong>Moderation dashboard</strong></summary>
+
+![Moderation dashboard](docs/images/moderation-dashboard.webp)
+
+Player search, online and sleeping filters, tattoo removal, import bans, backups and remote editing.
+
+</details>
+
+<details>
+<summary><strong>Native Rust tattoo editor — in-game result</strong></summary>
+
+![Native tattoo editor showing the applied tattoo](docs/images/native-editor.webp)
+
+Inspect an applied tattoo directly on the in-game character using Rust's separate native editor.
+
+</details>
+
+<details>
+<summary><strong>Administrative Native 3D mode</strong></summary>
+
+![Administrative native editor](docs/images/admin-native-editor.webp)
+
+The optional native mode allows authorized moderators to open Rust's own tattoo editor for an eligible target.
+
+</details>
+
+<details>
+<summary><strong>Existing native tattoos in the visual preview</strong></summary>
+
+<img src="docs/images/native-tattoo-preview.webp" alt="Existing native tattoos displayed on the mannequin" width="258">
+
+Tattoos created using Rust's native tools are also displayed in the visual editor as part of the existing base texture.
+
+</details>
+
 ## Performance and CUI optimization (v0.8.1–v0.8.2)
 
 - Automatic asynchronous preloading of all eight visual maps, with bounded shared caching and on-demand loading.
