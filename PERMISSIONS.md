@@ -28,9 +28,13 @@ oxide.show user <SteamID64>
 
 Never grant the admin permission to the default group. Players with personal access may list UV presets and benchmark their own editor, but cannot change shared presets, clear server caches or access global diagnostics without admin permission. Import bans and remote locks affect TattooSignArtist only.
 
-## Creative Studio (0.8.0)
+## Creative Studio (introduced in 0.8.0)
 
 The personal-use and separate moderation permission gates are unchanged. Draft and layer controls belong to the personal editor; remote editing, archived backups and restore require the existing moderation permission. Confirmation in the moderation GUI is enabled by default and does not replace permission checks.
+
+## Performance diagnostics (0.8.2)
+
+Global performance statistics and cache operations, including `/tsil cache warm`, require the existing personal-access gate and `tattoosignartist.admin`. Automatic model preloading does not grant any additional player permissions.
 
 ## Native 3D (introduced in 0.7.0)
 
