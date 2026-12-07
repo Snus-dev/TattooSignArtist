@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.8.2 — CUI Optimization
+- Global round-robin picker delivery with configurable per-frame button cap (default 48).
+- Cached full-view picker JSON, incremental control groups and redundant status update suppression.
+- Stale picker delivery and command guards for view switching and closing.
+- Separate JSON serialization, publication, picker geometry and batch diagnostics.
+- Maintainer-reported maximum CUI time: 117.7 ms in v0.8.1 versus 2.3 ms in v0.8.2 (approximately 98% lower); maximum view completion: 55.3 ms versus 22.5 ms. Separate test sessions, not a controlled load benchmark.
+- All eight maps loaded without errors; original model data, render engine and native output quality retained.
+- Exact locally tested source published. Concurrent-user/load benchmarking remains outstanding.
+
+## 0.8.1 — Performance Update (included in 0.8.2)
+- Asynchronous model loading, UV decompression, validation and spatial index construction.
+- Automatic preloading, on-demand loading queue and bounded shared cache.
+- Background base preview compositing/PNG encoding, reduced picker payload and detailed timing diagnostics.
+- New `PreloadVisualMaps` option and `/tsil cache warm` command.
+- Maintainer verified compilation and live server preloading; all eight maps loaded successfully.
+
 ## 0.8.0 — Creative Studio (server-tested)
 - Redesigned standalone mannequin editor with a larger viewport, zoom-aware placement, numeric transforms, fine/coarse controls and mirroring.
 - Editable uncommitted layers, view switching with preserved placement, explicit persistent drafts and CRC-checked recovery.
