@@ -26,9 +26,9 @@
 
 Personal access requires the use permission or the configured Rust admin exemption (see permissions). `debug`, `perf`, `cache`, `cache clear`, `cache warm` and `region set/remove` additionally require the admin permission; personal `benchmark` and `region list` remain available to authorized users. F1 alternative: `tattoosignartist.import <arguments>`.
 
-## Performance diagnostics (v0.8.2)
+## Performance diagnostics (v0.9.2)
 
-- `/tsil perf` — report cache, render, map loading, preview capture, CUI serialization/publication and picker queue statistics.
+- `/tsil perf` — report cache, render, map loading, preview capture, CUI serialization/publication and picker queue statistics, library timing, cache hits/misses and background I/O activity.
 - `/tsil cache` — display performance/cache statistics.
 - `/tsil cache clear` — clear shared map cache and queued preloads; open editors retain referenced maps.
 - `/tsil cache warm` — asynchronously queue all eight visual maps for preloading.
@@ -46,6 +46,39 @@ Open `/tsil gui` for visual placement. Use the GUI for zoom, numeric transforms,
 - `/tsil admin native <player>` — open a nearby player's native editor (moderator permission, in-game only).
 
 Enable `EnableNative3D` in the configuration first. Personal native permission is explicit even for Rust administrators. Import bans apply to personal native sessions launched through the plugin. Stand within 2.5 m for remote launch. Finish or discard the session in Rust before using custom PNG placement again. Native pending edits are not controlled by the plugin's undo/redo or cancel command.
+
+## Personal Tattoo Library
+
+Requires `tattoosignartist.library.use`, enabled library mode, and an unrestricted personal library. No custom import permission is required.
+
+```text
+/tsil library
+/tsil library help
+/tsil library list
+/tsil library save <name>
+/tsil library wear <design-id> <version>
+/tsil library checkpoint
+/tsil library restore
+/tsil library undo
+```
+
+Use the GUI to add versions, delete saved versions or designs, and inspect mannequin previews of saved designs, recovery and undo snapshots. A checkpoint replaces the recovery snapshot; take it before radiation damage. Background operations may return a queued message before completion.
+
+## Library moderation
+
+Requires `tattoosignartist.admin` in-game. The GUI accepts player names or SteamID64, including offline libraries by ID.
+
+```text
+/tsil admin library <player|SteamID64>
+/tsil admin library <player|SteamID64> list
+/tsil admin library <player|SteamID64> lock
+/tsil admin library <player|SteamID64> release
+/tsil admin library <player|SteamID64> purge
+/tsil admin library <player|SteamID64> delete <design-id> <version>
+/tsil admin library <player|SteamID64> deleteall <design-id>
+```
+
+Use the moderation GUI to inspect saved versions, recovery and undo on the mannequin without applying them. Release approves every retained snapshot; inspect all relevant saves first. Purge deletes all personal saved designs, recovery and undo and releases quarantine. Delete/deleteall quarantine retained data. For server console/RCON, use `tattoosignartist.admin library <player|SteamID64> ...`; graphical inspection requires an in-game moderator.
 
 ## Moderation
 
