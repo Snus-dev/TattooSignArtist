@@ -15,7 +15,7 @@ using UnityEngine.Networking;
 
 namespace Oxide.Plugins
 {
-    [Info("TattooSignArtist", "Snus", "0.8.3")]
+    [Info("TattooSignArtist", "Snus", "0.9.2")]
     [Description("Native Rust tattoo importer with indexed visual placement, incremental CUI, worker PNG encoding and undo/redo.")]
     public class TattooSignArtist : RustPlugin
     {
@@ -111,6 +111,13 @@ namespace Oxide.Plugins
             public bool PreloadVisualMaps = true;
             // Global cap: at most one picker batch per Unity frame, across all editors.
             public int PickerButtonsPerFrame = 48;
+            public bool EnableTattooLibrary = true;
+            public bool LibraryAutoSave = true;
+            public bool LibraryRestoreOnRespawn = false;
+            public int MaxLibraryDesigns = 12;
+            public int MaxLibraryVersions = 5;
+            public int MaxLibraryMiB = 32;
+            public int LibraryPreviewCacheMiB = 8;
             public Dictionary<string, Region> Regions = new Dictionary<string, Region>();
             public List<string> AllowedHosts = new List<string> { "i.imgur.com", "cdn.discordapp.com", "media.discordapp.net", "raw.githubusercontent.com" };
         }
@@ -153,20 +160,28 @@ namespace Oxide.Plugins
             settings.MaxEditorSourceMiB = Math.Max(16,Math.Min(64,settings.MaxEditorSourceMiB));
             settings.MaxModerationBackups = Math.Max(1,Math.Min(20,settings.MaxModerationBackups));
             settings.PickerButtonsPerFrame = Math.Max(16,Math.Min(96,settings.PickerButtonsPerFrame));
+            settings.MaxLibraryDesigns=Math.Max(1,Math.Min(50,settings.MaxLibraryDesigns));
+            settings.MaxLibraryVersions=Math.Max(1,Math.Min(20,settings.MaxLibraryVersions));
+            settings.MaxLibraryMiB=Math.Max(10,Math.Min(64,settings.MaxLibraryMiB));
+            settings.LibraryPreviewCacheMiB=Math.Max(0,Math.Min(32,settings.LibraryPreviewCacheMiB));
             ConfigurePerformance();
+            permission.RegisterPermission(LibraryPerm, this);
             permission.RegisterPermission(Perm, this);
             permission.RegisterPermission(NativePerm, this);
             permission.RegisterPermission(AdminPerm, this);
-            InitModeration();
+            InitModeration();InitLibrary();
             if (valid) Config.WriteObject(settings, true);
             timer.Every(60f, PruneCooldown);
             timer.Every(30f, PruneEditors);
+            timer.Every(30f, PruneLibraries);
             timer.Every(1f, PollNativeSessions);
             timer.Every(.25f, PollQueuedApplies);
             visualMapFolder=Path.Combine(Oxide.Core.Interface.Oxide.DataDirectory,"TattooSignArtist");
             if(settings.PreloadVisualMaps)QueueAllVisualMaps();
             timer.Every(.10f, PollVisualMaps);
             timer.Every(.10f, PollBasePreviews);
+            timer.Every(.10f, PollLibraryPreviews);
+            timer.Every(.10f, PollLibraryIo);
             timer.Every(.02f, PollPickerUi);
         }
 
@@ -318,8 +333,9 @@ namespace Oxide.Plugins
                         throw new InvalidDataException("Existing tattoo cannot be backed up safely.");
                     Audit(actor,session.TargetId,"native-3d","requested old="+session.Head+"/"+session.Body);
                     SaveBackup(session.TargetId,oldHead,oldBody);
+                    QuarantineLibrary(session.TargetId);
                 }
-                CloseEditor(actor);CloseModeration(actor);
+                CloseEditor(actor);CloseModeration(actor);CloseLibrary(actor);
                 // Register before starting, so nested hooks cannot open a second
                 // plugin session. No auth-level elevation or arbitrary RPCs.
                 nativeSessions[session.ActorId]=session;
@@ -369,6 +385,9 @@ namespace Oxide.Plugins
                             &&(session.Head!=session.Target.tattooHeadCrc||session.Body!=session.Target.tattooBodyCrc))
                             SendReply(session.Target,"Your tattoos were modified by a server moderator.");
                     }
+                    if(!session.Remote&&!session.CloseRequested&&NativePermission(session.Actor)
+                       &&(session.Head!=session.Actor.tattooHeadCrc||session.Body!=session.Actor.tattooBodyCrc))
+                        TrySaveRecovery(session.Actor);
                     if(session.Actor!=null&&session.Actor.IsConnected)
                         SendReply(session.Actor,session.Remote?"Native session ended. Use /tsil admin gui to reopen moderation.":"Native session ended. Use /tattoo or /tsil native to open your native editor again.");
                     continue;
@@ -505,6 +524,7 @@ namespace Oxide.Plugins
         private void CancelTargetWork(BasePlayer target)
         {
             if(target==null)return;
+            CancelLibraryIo(target.userID);
             CloseTargetEditors(target);
             Job job;if(jobs.TryGetValue(target.userID,out job))Cancel(job);
         }
@@ -525,8 +545,9 @@ namespace Oxide.Plugins
                 importBans.Clear();foreach(ulong entry in next)importBans.Add(entry);
                 if(ban)
                 {
+                    CancelLibraryIo(id);
                     string error;var target=ResolveModerationPlayer(id.ToString(CultureInfo.InvariantCulture),out error);
-                    if(target!=null)CancelTargetWork(target);
+                    if(target!=null){CancelTargetWork(target);CloseLibrary(target);}
                 }
                 AuditResult(actor,id,ban?"ban":"unban","success");
                 AdminReply(actor,(ban?"Import-banned ":"Import-unbanned ")+id+". Native Rust tattoo tools are unaffected.");
@@ -553,11 +574,12 @@ namespace Oxide.Plugins
                     throw new InvalidDataException("Native PNG validation failed; no change made.");
                 uint h=head.Length==0?0U:FileStorage.ComputeCrc(head),b=body.Length==0?0U:FileStorage.ComputeCrc(body);
                 if((h==0&&head.Length!=0)||(b==0&&body.Length!=0))throw new InvalidDataException("Invalid texture CRC.");
-                if(h==baseHead&&b==baseBody){AdminReply(actor,"Target already has the requested tattoos.");return;}
+                if(h==baseHead&&b==baseBody){if(action.StartsWith("clear-",StringComparison.Ordinal))QuarantineLibrary(id);AdminReply(actor,"Target already has the requested tattoos.");return;}
                 if(!ValidAdminTexture(oldHead,0)||!ValidAdminTexture(oldBody,1))
                     throw new InvalidDataException("Existing texture cannot be safely backed up.");
                 Audit(actor,id,action,"requested old="+baseHead+"/"+baseBody+" new="+h+"/"+b);
                 SaveBackup(id,oldHead,oldBody);
+                QuarantineLibrary(id);
                 // Closing the target's editor discards all pending previews and undo history.
                 // Do not cancel this administrative import itself.
                 CloseTargetEditors(target,keep);
@@ -582,6 +604,7 @@ namespace Oxide.Plugins
             +"ban <player|SteamID64>\nunban <player|SteamID64>\n"
             +"set <player> head|body <url> [fit|stretch|crop] [background]\n"
             +"set <player> both <head-url> <body-url> [mode] [background]\n"
+            +"library <player|SteamID64> [list|lock|release|purge|delete|deleteall]\n"
             +"cancel <player>\nedit <player> (in-game visual editor)\nnative <player> (experimental native 3D, nearby)\ngui\nUse /tsil admin ... or tattoosignartist.admin ... in console.";
         [ConsoleCommand("tattoosignartist.admin")]
         private void AdminConsole(ConsoleSystem.Arg arg)
@@ -602,6 +625,7 @@ namespace Oxide.Plugins
             if(!CanModerate(actor)){AdminReply(actor,"Tattoo moderation requires "+AdminPerm+".");return;}
             string op=args.Length==0?"help":args[0].ToLowerInvariant();
             if(op=="help"){AdminReply(actor,AdminHelp);return;}
+            if(op=="library"){HandleLibraryAdmin(actor,args);return;}
             if(op=="gui"){if(ReferenceEquals(actor,null))AdminReply(actor,"GUI requires an in-game moderator.");else OpenModeration(actor);return;}
             if(args.Length<2){AdminReply(actor,AdminHelp);return;}
             string error;
@@ -698,7 +722,7 @@ namespace Oxide.Plugins
         {
             if(!CanModerate(actor)||actor==null)return;
             if(NativeBusy(actor.userID)){AdminReply(actor,"Finish or discard the native session before opening moderation.");return;}
-            CloseEditor(actor);CloseModeration(actor);
+            CloseEditor(actor);CloseModeration(actor);CloseLibrary(actor);
             var ui=new ModerationUi{Player=actor,Owner=actor.userID,Target=selected,Last=Time.realtimeSinceStartup,Mode=settings.ResizeMode};
             if(selected!=0)
             {
@@ -795,7 +819,7 @@ namespace Oxide.Plugins
                 {
                     ui.Pending=null;
                     ModButton(c,ui,"BACKUPS","backups",.42f,.07f,.17f,.045f);
-                    ModLabel(c,"Administrative changes are backed up.",.60f,.07f,.35f,.045f,12);
+                    ModButton(c,ui,"TATTOO LIBRARY","library",.60f,.07f,.35f,.045f);
                 }
             }
             else ModLabel(c,"Select a player on the left.",.42f,.75f,.53f,.07f,16);
@@ -851,7 +875,7 @@ namespace Oxide.Plugins
                 string id=ui.Target.ToString(CultureInfo.InvariantCulture);
                 if(op=="clear"&&(v=="head"||v=="body"||v=="both"))RequestModerationAction(actor,ui,new[]{op,id,v});
                 else if(op=="restore"||op=="ban"||op=="unban")RequestModerationAction(actor,ui,new[]{op,id});
-                else if(op=="edit"||op=="native"||op=="inspect"||op=="cancel"||op=="backups")HandleAdmin(actor,new[]{op,id});
+                else if(op=="edit"||op=="native"||op=="inspect"||op=="cancel"||op=="backups"||op=="library")HandleAdmin(actor,new[]{op,id});
                 else if(op=="set"&&(v=="head"||v=="body"||v=="both"))
                 {
                     if(v=="both")RequestModerationAction(actor,ui,new[]{op,id,v,ui.Head,ui.Body,ui.Mode});
@@ -903,6 +927,8 @@ namespace Oxide.Plugins
         {
             if (args != null && args.Length > 0 && args[0].Equals("admin", StringComparison.OrdinalIgnoreCase))
             { var adminArgs = new string[args.Length-1]; Array.Copy(args,1,adminArgs,0,adminArgs.Length); HandleAdmin(p, adminArgs); return; }
+            if(p!=null&&args!=null&&args.Length>0&&args[0].Equals("library",StringComparison.OrdinalIgnoreCase))
+            {var libraryArgs=new string[args.Length-1];Array.Copy(args,1,libraryArgs,0,libraryArgs.Length);HandleLibrary(p,libraryArgs);return;}
             // Route native-only commands before the custom-import permission gate.
             if(p!=null&&args!=null&&args.Length>0&&args[0].Equals("native",StringComparison.OrdinalIgnoreCase))
             {
@@ -912,9 +938,9 @@ namespace Oxide.Plugins
                 return;
             }
             if(p!=null&&(args==null||args.Length==0||(args.Length==1&&args[0].Equals("help",StringComparison.OrdinalIgnoreCase)))
-                &&NativePermission(p)&&!PersonalPermission(p))
+                &&(NativePermission(p)||LibraryPermission(p))&&!PersonalPermission(p))
             {
-                SendReply(p,"TattooSignArtist 0.8.3: /tattoo or /tsil native opens your own native Rust tattoo editor. /tsil native status shows session status. Native mode is "+(settings.EnableNative3D?"enabled":"disabled")+". Custom image importing requires "+Perm+".");
+                SendReply(p,"TattooSignArtist 0.9.2: /tattoo or /tsil native opens your own native Rust tattoo editor. /tsil native status shows session status. Native mode is "+(settings.EnableNative3D?"enabled":"disabled")+". /tsil library opens saved tattoos with "+LibraryPerm+". Custom image importing requires "+Perm+".");
                 return;
             }
             if (!Allowed(p))
@@ -930,8 +956,8 @@ namespace Oxide.Plugins
             if (mode == "help")
             {
                 SendReply(p,
-                    "TattooSignArtist 0.8.3\n" +
-                    "/tsil gui (Creative Studio) | /tattoo or /tsil native (separate native permission) | /tsil native status | /tsil region list | /tsil admin help\n" +
+                    "TattooSignArtist 0.9.2\n" +
+                    "/tsil library (saved tattoos) | /tsil gui (Creative Studio) | /tattoo or /tsil native (separate native permission) | /tsil native status | /tsil region list | /tsil admin help\n" +
                     "/tsil head <image URL> [fit|stretch|crop] [transparent|#RRGGBB]\n" +
                     "/tsil body <image URL> [fit|stretch|crop] [transparent|#RRGGBB]\n" +
                     "/tsil both <head URL> <body URL> [mode] [background]\n" +
@@ -943,7 +969,7 @@ namespace Oxide.Plugins
             }
             if (mode == "status" || mode == "debug")
             {
-                SendReply(p, "v0.8.3; resize=" + settings.ResizeMode + "; background=" + settings.BackgroundColor + "; auto-resize=" + settings.AutoResizeImages + "; active imports: " + jobs.Count + "/" + settings.MaxConcurrentImports + "; yours: " + jobs.ContainsKey(p.userID) + "; head CRC: " + p.tattooHeadCrc + "; body CRC: " + p.tattooBodyCrc);
+                SendReply(p, "v0.9.2; resize=" + settings.ResizeMode + "; background=" + settings.BackgroundColor + "; auto-resize=" + settings.AutoResizeImages + "; active imports: " + jobs.Count + "/" + settings.MaxConcurrentImports + "; yours: " + jobs.ContainsKey(p.userID) + "; head CRC: " + p.tattooHeadCrc + "; body CRC: " + p.tattooBodyCrc);
                 if (mode == "debug")
                     Puts("Native API: " + typeof(BasePlayer).Assembly.FullName + "; player=" + p.UserIDString + "; head CRC=" + p.tattooHeadCrc + "; body CRC=" + p.tattooBodyCrc + "; tattoo editor=" + p.HasTattooArtist());
                 return;
@@ -1549,6 +1575,7 @@ namespace Oxide.Plugins
                     SendReply(p, "Native result differs from requested textures. Inspect tattoos before retrying.");
                     return;
                 }
+                TrySaveRecovery(p,new LibraryPair{Head=head,Body=body});
                 SendReply(p, "Tattoo applied. Head CRC: " + p.tattooHeadCrc + "; body CRC: " + p.tattooBodyCrc + ".");
             }
             catch (Exception ex)
@@ -1984,7 +2011,7 @@ namespace Oxide.Plugins
             if(editors.ContainsKey(actor.userID))count--;
             if(target.userID!=actor.userID&&editors.ContainsKey(target.userID))count--;
             if(count>=settings.MaxOpenEditors){AdminReply(actor,"Editor limit reached.");return;}
-            CloseEditor(actor);CloseTargetEditors(target);CloseModeration(actor);
+            CloseEditor(actor);CloseTargetEditors(target);CloseModeration(actor);CloseLibrary(actor);
             var e=new Editor{Player=actor,Owner=actor.userID,Target=target,TargetId=target.userID,Remote=true,
                 Last=Time.realtimeSinceStartup,Mode=settings.ResizeMode};
             editors[actor.userID]=e;
@@ -1995,7 +2022,7 @@ namespace Oxide.Plugins
             Editor e;
             if(editors.TryGetValue(p.userID,out e)&&e.Remote)CloseEditor(p);
             if (!Ready(p)) return;
-            CloseModeration(p);
+            CloseModeration(p);CloseLibrary(p);
             if (editors.TryGetValue(p.userID,out e)) { e.Last=Time.realtimeSinceStartup; e.UiOpen=false; DrawEditor(p,e); return; }
             if (editors.Count >= settings.MaxOpenEditors || jobs.ContainsKey(p.userID)) { SendReply(p,"Editor limit reached or import already active."); return; }
             e = new Editor { Player=p, Owner=p.userID, Last=Time.realtimeSinceStartup, Mode=settings.ResizeMode };
@@ -2267,6 +2294,9 @@ namespace Oxide.Plugins
             SendReply(p,"CUI main total/max ms: "+Ms(uiMainTicks)+"/"+Ms(uiMainMax)+"; base previews: "+basePreviewCount+"; base capture main total/max ms: "+Ms(baseCaptureTicks)+"/"+Ms(baseCaptureMax)+"; base preview worker total ms: "+Ms(Interlocked.Read(ref baseWorkerTicks)));
             SendReply(p,"CUI JSON total/max ms: "+Ms(uiJsonTicks)+"/"+Ms(uiJsonMax)+"; publish total/max ms: "+Ms(uiPublishTicks)+"/"+Ms(uiPublishMax)+"; groups updated/skipped: "+uiControlUpdated+"/"+uiControlSkipped+"; status skips: "+uiStatusSkipped);
             SendReply(p,"Picker batches/buttons: "+pickerBatches+"/"+pickerButtons+"; template hits/misses: "+pickerHits+"/"+pickerMisses+"; pending editors: "+pickerQueue.Count+"; geometry total/max ms: "+Ms(pickerGeometryTicks)+"/"+Ms(pickerGeometryMax)+"; batch main max ms: "+Ms(pickerBatchMax)+"; cap: "+settings.PickerButtonsPerFrame);
+            SendReply(p,"Library main total/max ms: "+Ms(libraryTicks)+"/"+Ms(libraryMax)+"; operations: "+libraryOperations+"; open libraries: "+libraryUis.Count);
+            SendReply(p,"Library preview reads/renders: "+libraryPreviewReads+"/"+libraryPreviewRenders+"; decode total/max ms: "+Ms(libraryPreviewDecodeTicks)+"/"+Ms(libraryPreviewDecodeMax)+"; worker total ms: "+Ms(Interlocked.Read(ref libraryPreviewWorkerTicks)));
+            SendReply(p,"Library cached previews: "+libraryPreviewCache.Count+"; bytes: "+libraryCacheBytes+"; hits/misses: "+libraryCacheHits+"/"+libraryCacheMisses+"; I/O pending/completed/cancelled: "+libraryIo.Count+"/"+libraryIoCompleted+"/"+libraryIoCancelled+"; I/O worker total ms: "+Ms(Interlocked.Read(ref libraryIoWorkerTicks))+"; publish max ms: "+Ms(libraryIoPublishMax));
         }
         private static VisualMap ReadVisualMapData(string folder,string key)
         {
@@ -2590,13 +2620,14 @@ namespace Oxide.Plugins
             if(rebuild)BuildEditorShell(p,e);
             if(!rebuild&&e.UiUrlDirty)RefreshUrlField(p,e);
             var batch=new CuiElementContainer();
-            UpdateControlGroup(p,e,batch,"header",UiKey(e.Remote,e.Remote?SafeDisplay(target.displayName):"",e.Remote?target.IsConnected:false,e.ConfirmClose),c=>{
+            UpdateControlGroup(p,e,batch,"header",UiKey(e.Remote,e.Remote?SafeDisplay(target.displayName):"",e.Remote?target.IsConnected:false,e.ConfirmClose,!e.Remote&&LibraryAllowed(p)),c=>{
                 Label(c,e.Remote?"TATTOO SIGN ARTIST  /  ADMIN STUDIO":"TATTOO SIGN ARTIST  /  CREATIVE STUDIO",.025f,.94f,.70f,.045f,20);
                 if(e.Remote)
                 {
                     Label(c,"TARGET: "+SafeDisplay(target.displayName)+" / "+e.TargetId+(target.IsConnected?"":" [sleeping]"),.025f,.895f,.70f,.04f,13,TextAnchor.MiddleLeft,"1 .72 .35 1");
                     Btn(c,e,"MODERATION","moderation",.74f,.94f,.13f,.04f);
                 }
+                if(!e.Remote&&LibraryAllowed(p))Btn(c,e,"LIBRARY","library",.74f,.94f,.13f,.04f);
                 Btn(c,e,e.ConfirmClose?"CONFIRM CLOSE":"CLOSE","close",.875f,.94f,.10f,.04f);
             });
             UpdateControlGroup(p,e,batch,"source",UiKey(e.Busy&&jobs.ContainsKey(e.Owner),e.Source!=null,e.SourceName,e.Mode),c=>{
@@ -2876,6 +2907,7 @@ namespace Oxide.Plugins
             e.ConfirmClose=false;
             if(op!="draft"||v!="delete")e.ConfirmDeleteDraft=false;
             if(op=="native"){StartNativeEditor(p,EditTarget(e),e.Remote,e);return;}
+            if(op=="library"&&!e.Remote){OpenLibrary(p);return;}
             if(op=="url"){if(v.Length<=2048){e.Url=v;e.Message="URL saved. Press Load Image.";UpdateEditorStatus(p,e);}return;}
             if(op=="load"){if(e.RenderJob!=null){e.Message="Wait for preview before loading another image.";UpdateEditorStatus(p,e);return;}if(e.Layers.Count>=settings.MaxDraftLayers){e.Message="Layer limit reached. Apply or edit an existing layer.";UpdateEditorStatus(p,e);return;}StartEditorLoad(p,e);return;}
             if(op=="preview"||op=="clear"){StartRender(p,e,op=="clear");return;}
@@ -3233,6 +3265,1097 @@ namespace Oxide.Plugins
             {from.RemoveAt(from.Count-1);to.Add(new HistoryEntry{Region=n,Data=before});TrimHistory(e);e.HistoryHead=target.tattooHeadCrc;e.HistoryBody=target.tattooBodyCrc;Invalidate(e);ReleasePreview(e);e.Message=redo?"Edit restored.":"Previous texture restored.";}else e.Message="History restore not confirmed.";
         }
 
+
+        // Personal library: server-owned texture snapshots only. No URL importing or
+        // permissions inherited from the custom editor. No automatic radiation guess.
+        private const string LibraryPerm="tattoosignartist.library.use", LibraryRoot="TSA.Library";
+        private const int LibraryMagic=0x54534C42, LibraryHardBytes=64*1024*1024;
+        private string libraryFolder;
+        private bool libraryReady;
+        private readonly Dictionary<ulong,LibraryUi> libraryUis=new Dictionary<ulong,LibraryUi>();
+        private readonly Dictionary<ulong,ulong> recoveryCrcs=new Dictionary<ulong,ulong>();
+        private readonly Dictionary<ulong,float> libraryActionCooldown=new Dictionary<ulong,float>();
+        private long libraryTicks,libraryMax,libraryOperations;
+        private sealed class LibraryPair
+        {
+            public byte[] Head,Body;
+            private uint? headCrc,bodyCrc;
+            public uint H {get{if(!headCrc.HasValue)headCrc=Head.Length==0?0U:FileStorage.ComputeCrc(Head);return headCrc.Value;}}
+            public uint B {get{if(!bodyCrc.HasValue)bodyCrc=Body.Length==0?0U:FileStorage.ComputeCrc(Body);return bodyCrc.Value;}}
+            public bool EmptyPair {get{return Head.Length==0&&Body.Length==0;}}
+        }
+        private sealed class LibraryVersion
+        {
+            public int Number;
+            public long Ticks;
+            public LibraryPair Pair;
+            public bool HasHead,HasBody;
+        }
+        private sealed class LibraryDesign
+        {
+            public string Id,Name;
+            public int Next=1;
+            public readonly List<LibraryVersion> Versions=new List<LibraryVersion>();
+        }
+        private sealed class LibraryData
+        {
+            public readonly List<LibraryDesign> Designs=new List<LibraryDesign>();
+        }
+        private sealed class LibraryUi
+        {
+            public BasePlayer Actor;
+            public ulong Target;
+            public bool Admin;
+            public string Token,Selected,Name="",Message="",Confirm="";
+            public int Page,VersionPage;
+            public LibraryPreview Preview;
+            public float Last,ConfirmUntil,NextInput;
+        }
+        private void InitLibrary()
+        {
+            libraryFolder=Path.Combine(Oxide.Core.Interface.Oxide.DataDirectory,"TattooSignArtist","library");
+            try{Directory.CreateDirectory(libraryFolder);libraryReady=true;}
+            catch(Exception ex){libraryReady=false;PrintError("Tattoo library storage unavailable: "+ex.Message);}
+        }
+        private string LibraryDir(ulong id){return Path.Combine(libraryFolder,id.ToString(CultureInfo.InvariantCulture));}
+        private string LibraryPath(ulong id,string file){return Path.Combine(LibraryDir(id),file);}
+        private bool LibraryLocked(ulong id){return !libraryReady||File.Exists(LibraryPath(id,"review.lock"));}
+        private bool LibraryPermission(BasePlayer p)
+        {
+            return settings.EnableTattooLibrary&&!stopping&&libraryReady&&p!=null&&p.IsConnected&&!ImportBanned(p.userID)
+                &&permission.UserHasPermission(p.UserIDString,LibraryPerm);
+        }
+        private bool LibraryAllowed(BasePlayer p){return LibraryPermission(p)&&!LibraryLocked(p.userID);}
+        private bool LibraryCanCapture(BasePlayer p)
+        {return LibraryAllowed(p)&&TargetReady(p)&&!RemoteLocked(p.userID);}
+        private bool LibrarySafe(BasePlayer p)
+        {
+            if(!LibraryCanCapture(p)||jobs.ContainsKey(p.userID)||editors.ContainsKey(p.userID)||p.IsWounded())return false;
+            foreach(var player in ModerationPlayers())if(player.TattooArtist==p)return false;
+            return true;
+        }
+        private void LibraryTiming(long start)
+        {long t=Stopwatch.GetTimestamp()-start;libraryTicks+=t;libraryMax=Math.Max(libraryMax,t);libraryOperations++;}
+        private static bool LibraryNameValid(string name)
+        {
+            if(string.IsNullOrWhiteSpace(name)||name.Length>40||name!=name.Trim())return false;
+            foreach(char c in name)if(!char.IsLetterOrDigit(c)&&c!=' '&&c!='-'&&c!='_')return false;
+            return true;
+        }
+        private static byte[] ReadLibraryBytes(BinaryReader r,int count)
+        {
+            if(count<0||count>r.BaseStream.Length-r.BaseStream.Position)throw new InvalidDataException("Invalid library record length.");
+            var b=r.ReadBytes(count);if(b.Length!=count)throw new EndOfStreamException();return b;
+        }
+        private static byte[] ReadLibraryTexture(BinaryReader r,int limit)
+        {
+            int n=r.ReadInt32();uint checksum=r.ReadUInt32();
+            if(n<0||n>limit)throw new InvalidDataException("Invalid library texture size.");
+            var b=ReadLibraryBytes(r,n);if(Crc(b,0,b.Length)!=checksum)throw new InvalidDataException("Library texture checksum mismatch.");
+            return b;
+        }
+        private static void WriteLibraryTexture(BinaryWriter w,byte[] b)
+        {w.Write(b.Length);w.Write(Crc(b,0,b.Length));w.Write(b);}
+        private static void CheckLibraryPair(LibraryPair pair)
+        {
+            if(!ValidAdminTexture(pair.Head,0)||!ValidAdminTexture(pair.Body,1)
+                ||pair.Head.Length!=0&&pair.H==0||pair.Body.Length!=0&&pair.B==0)
+                throw new InvalidDataException("Invalid native texture; nothing applied.");
+        }
+        private LibraryPair CaptureLibraryPair(BasePlayer p)
+        {
+            var pair=new LibraryPair{Head=Existing(p,0),Body=Existing(p,1)};CheckLibraryPair(pair);return pair;
+        }
+        private LibraryData ReadLibrary(ulong id,bool metadataOnly=false)
+        {
+            if(!libraryReady)throw new IOException("Library storage unavailable.");
+            var data=new LibraryData();string path=LibraryPath(id,"designs.bin");
+            if(!File.Exists(path))return data;
+            using(var fs=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete))
+            using(var r=new BinaryReader(fs))
+            {
+                if(fs.Length>LibraryHardBytes||r.ReadInt32()!=LibraryMagic||r.ReadInt32()!=1)throw new InvalidDataException("Unknown or oversized library.");
+                int count=r.ReadInt32();
+                if(count<0||count>2000)throw new InvalidDataException("Invalid texture table.");
+                var textures=new List<byte[]>(count);var sizes=new List<int>(count);
+                for(int i=0;i<count;i++)
+                {
+                    if(metadataOnly)
+                    {
+                        int size=r.ReadInt32();r.ReadUInt32();
+                        if(size<0||size>NativeLimit(1)||size>fs.Length-fs.Position)throw new InvalidDataException("Invalid texture table length.");
+                        sizes.Add(size);fs.Seek(size,SeekOrigin.Current);textures.Add(null);
+                    }
+                    else {var bytes=ReadLibraryTexture(r,NativeLimit(1));textures.Add(bytes);sizes.Add(bytes.Length);}
+                }
+                int n=r.ReadInt32();if(n<0||n>50)throw new InvalidDataException("Invalid design count.");
+                var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);var ids=new HashSet<string>();
+                for(int i=0;i<n;i++)
+                {
+                    var d=new LibraryDesign{Id=new Guid(ReadLibraryBytes(r,16)).ToString("N"),Name=r.ReadString(),Next=r.ReadInt32()};
+                    if(!LibraryNameValid(d.Name)||!names.Add(d.Name)||!ids.Add(d.Id)||d.Next<2)throw new InvalidDataException("Invalid design metadata.");
+                    int versions=r.ReadInt32();if(versions<1||versions>20)throw new InvalidDataException("Invalid version count.");
+                    int last=0;
+                    for(int v=0;v<versions;v++)
+                    {
+                        int number=r.ReadInt32();long ticks=r.ReadInt64();int h=r.ReadInt32(),b=r.ReadInt32();
+                        if(number<=last||number>=d.Next||ticks<DateTime.MinValue.Ticks||ticks>DateTime.MaxValue.Ticks
+                           ||h<0||h>=count||b<0||b>=count||sizes[h]>NativeLimit(0))
+                            throw new InvalidDataException("Invalid version metadata.");
+                        d.Versions.Add(new LibraryVersion{Number=number,Ticks=ticks,HasHead=sizes[h]>0,HasBody=sizes[b]>0,Pair=metadataOnly?null:new LibraryPair{Head=textures[h],Body=textures[b]}});last=number;
+                    }
+                    data.Designs.Add(d);
+                }
+                if(fs.Position!=fs.Length)throw new InvalidDataException("Trailing library bytes.");
+            }
+            return data;
+        }
+        private static int LibraryTextureIndex(byte[] bytes,List<byte[]> textures,Dictionary<string,int> index)
+        {
+            string key;
+            using(var sha=System.Security.Cryptography.SHA256.Create())key=Convert.ToBase64String(sha.ComputeHash(bytes));
+            int at;if(index.TryGetValue(key,out at))
+            {
+                var old=textures[at];if(old.Length!=bytes.Length)throw new InvalidDataException("Texture digest collision.");
+                for(int i=0;i<bytes.Length;i++)if(old[i]!=bytes[i])throw new InvalidDataException("Texture digest collision.");
+                return at;
+            }
+            at=textures.Count;index.Add(key,at);textures.Add(bytes);return at;
+        }
+        private static void WriteLibraryStream(Stream stream,LibraryData data,long limit)
+        {
+            var textures=new List<byte[]>();var index=new Dictionary<string,int>();var refs=new List<int>();
+            foreach(var d in data.Designs)foreach(var v in d.Versions)
+            {refs.Add(LibraryTextureIndex(v.Pair.Head,textures,index));refs.Add(LibraryTextureIndex(v.Pair.Body,textures,index));}
+            long estimate=16;foreach(var t in textures)estimate+=8L+t.Length;
+            foreach(var d in data.Designs)estimate+=256L+20L*d.Versions.Count;
+            if(estimate>limit)throw new InvalidDataException("Design storage limit reached. Delete an older design or version.");
+            using(var w=new BinaryWriter(stream,System.Text.Encoding.UTF8,true))
+            {
+                w.Write(LibraryMagic);w.Write(1);w.Write(textures.Count);
+                foreach(var t in textures)WriteLibraryTexture(w,t);
+                w.Write(data.Designs.Count);int at=0;
+                foreach(var d in data.Designs)
+                {
+                    w.Write(Guid.ParseExact(d.Id,"N").ToByteArray());w.Write(d.Name);w.Write(d.Next);w.Write(d.Versions.Count);
+                    foreach(var v in d.Versions){w.Write(v.Number);w.Write(v.Ticks);w.Write(refs[at++]);w.Write(refs[at++]);}
+                }
+                w.Flush();if(stream.Length>limit)throw new InvalidDataException("Design storage limit reached.");
+            }
+        }
+        private void WriteLibrary(ulong id,LibraryData data,bool shrinking=false)
+        {
+            long limit=shrinking?LibraryHardBytes:(long)settings.MaxLibraryMiB*1048576;
+            Directory.CreateDirectory(LibraryDir(id));
+            AtomicWrite(LibraryPath(id,"designs.bin"),stream=>WriteLibraryStream(stream,data,limit));
+            InvalidateLibraryPreviews(id);
+        }
+        private static LibraryDesign FindLibraryDesign(LibraryData data,string key)
+        {foreach(var d in data.Designs)if(d.Id==key||string.Equals(d.Name,key,StringComparison.OrdinalIgnoreCase))return d;return null;}
+        private static LibraryVersion FindLibraryVersion(LibraryDesign d,int number)
+        {if(d==null)return null;foreach(var v in d.Versions)if(v.Number==number)return v;return null;}
+        private void SaveLibraryDesign(BasePlayer p,LibraryData data,string name)
+        {
+            if(!LibrarySafe(p))throw new InvalidOperationException("Library unavailable while editing, banned, or under review.");
+            if(!LibraryNameValid(name))throw new InvalidDataException("Name: 1-40 letters, numbers, spaces, hyphens or underscores.");
+            var pair=CaptureLibraryPair(p);if(pair.EmptyPair)throw new InvalidDataException("There are no tattoos to save.");
+            LibraryDesign d=null;foreach(var item in data.Designs)if(string.Equals(item.Name,name,StringComparison.OrdinalIgnoreCase)){d=item;break;}
+            if(d==null)
+            {
+                if(data.Designs.Count>=settings.MaxLibraryDesigns)throw new InvalidDataException("Design limit reached.");
+                d=new LibraryDesign{Id=Guid.NewGuid().ToString("N"),Name=name};data.Designs.Add(d);
+            }
+            if(d.Versions.Count>=settings.MaxLibraryVersions)throw new InvalidDataException("Version limit reached. Delete an older version.");
+            if(d.Next==int.MaxValue)throw new InvalidDataException("Version number exhausted.");
+            d.Versions.Add(new LibraryVersion{Number=d.Next++,Ticks=DateTime.UtcNow.Ticks,Pair=pair});
+            WriteLibrary(p.userID,data);
+            TrySaveRecovery(p,pair);
+        }
+        private void WriteLibraryPair(ulong id,string file,LibraryPair pair,uint expectedH=0,uint expectedB=0)
+        {
+            Directory.CreateDirectory(LibraryDir(id));
+            AtomicWrite(LibraryPath(id,file),stream=>{
+                using(var w=new BinaryWriter(stream,System.Text.Encoding.UTF8,true))
+                {
+                    w.Write(LibraryMagic);w.Write(1);w.Write(expectedH);w.Write(expectedB);
+                    WriteLibraryTexture(w,pair.Head);WriteLibraryTexture(w,pair.Body);
+                }
+            });
+            InvalidateLibraryPreviews(id);
+        }
+        private sealed class LibrarySnapshot
+        {
+            public LibraryPair Pair;
+            public uint ExpectedH,ExpectedB;
+        }
+        private LibrarySnapshot ReadLibrarySnapshotRaw(ulong id,string file)
+        {
+            using(var fs=new FileStream(LibraryPath(id,file),FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete))
+            using(var r=new BinaryReader(fs))
+            {
+                if(fs.Length>32L+NativeLimit(0)+NativeLimit(1)||r.ReadInt32()!=LibraryMagic||r.ReadInt32()!=1)throw new InvalidDataException("Invalid recovery file.");
+                uint h=r.ReadUInt32(),b=r.ReadUInt32();
+                var pair=new LibraryPair{Head=ReadLibraryTexture(r,NativeLimit(0)),Body=ReadLibraryTexture(r,NativeLimit(1))};
+                if(fs.Position!=fs.Length)throw new InvalidDataException("Trailing recovery bytes.");
+                return new LibrarySnapshot{Pair=pair,ExpectedH=h,ExpectedB=b};
+            }
+        }
+        private LibraryPair ReadLibraryPair(ulong id,string file,out uint expectedH,out uint expectedB)
+        {
+            var snapshot=ReadLibrarySnapshotRaw(id,file);
+            expectedH=snapshot.ExpectedH;expectedB=snapshot.ExpectedB;
+            CheckLibraryPair(snapshot.Pair);return snapshot.Pair;
+        }
+        private void TrySaveRecovery(BasePlayer p,LibraryPair pair=null)
+        {
+            if(!settings.LibraryAutoSave||!LibraryAllowed(p)||p.net==null||FileStorage.server==null)return;
+            long start=Stopwatch.GetTimestamp();
+            try
+            {
+                if(p.tattooHeadCrc==0&&p.tattooBodyCrc==0)return;
+                ulong key=((ulong)p.tattooHeadCrc<<32)|p.tattooBodyCrc,prior;
+                if(recoveryCrcs.TryGetValue(p.userID,out prior)&&key==prior&&File.Exists(LibraryPath(p.userID,"recovery.bin")))return;
+                if(pair==null)pair=CaptureLibraryPair(p);
+                if(pair.H!=p.tattooHeadCrc||pair.B!=p.tattooBodyCrc||pair.EmptyPair)return;
+                WriteLibraryPair(p.userID,"recovery.bin",pair);recoveryCrcs[p.userID]=key;
+            }
+            catch(Exception ex){PrintWarning("Library auto-save failed for "+p.userID+": "+ex.GetBaseException().Message);}
+            finally{LibraryTiming(start);}
+        }
+        private string WearLibraryPair(BasePlayer p,LibraryPair pair,bool undo=false)
+        {
+            if(!LibrarySafe(p))throw new InvalidOperationException("Finish active editors/imports or resolve library restrictions first.");
+            CheckLibraryPair(pair);uint h=pair.H,b=pair.B;
+            if(p.tattooHeadCrc==h&&p.tattooBodyCrc==b)return "Already wearing this tattoo.";
+            var before=CaptureLibraryPair(p);
+            // Persist rollback before touching native textures. Undo is valid only
+            // while the exact expected post-apply CRCs are still worn.
+            if(!undo)WriteLibraryPair(p.userID,"undo.bin",before,h,b);
+            if(!LibrarySafe(p)||p.tattooHeadCrc!=before.H||p.tattooBodyCrc!=before.B)throw new InvalidOperationException("Tattoo state changed; retry.");
+            p.ApplyTattoo(p,pair.Head,pair.Body);
+            if(p.tattooHeadCrc!=h||p.tattooBodyCrc!=b)throw new InvalidOperationException("Native apply not confirmed. Inspect current tattoos before retrying.");
+            if(undo){File.Delete(LibraryPath(p.userID,"undo.bin"));InvalidateLibraryPreviews(p.userID);}
+            TrySaveRecovery(p,pair);
+            return undo?"Previous tattoo restored.":"Tattoo applied. Undo last apply is available.";
+        }
+        private string RestoreLibrary(BasePlayer p,bool undo)
+        {
+            if(!LibrarySafe(p))throw new InvalidOperationException("Library restoration is currently unavailable.");
+            string file=undo?"undo.bin":"recovery.bin";
+            if(!File.Exists(LibraryPath(p.userID,file)))throw new InvalidOperationException(undo?"No library undo available.":"No auto-save available. Save your current tattoos first.");
+            uint h,b;var pair=ReadLibraryPair(p.userID,file,out h,out b);
+            if(undo&&(p.tattooHeadCrc!=h||p.tattooBodyCrc!=b))throw new InvalidOperationException("Tattoo changed since library apply. Undo is no longer valid.");
+            return WearLibraryPair(p,pair,undo);
+        }
+        private void OnPlayerRespawned(BasePlayer p)
+        {
+            if(p==null||!settings.LibraryRestoreOnRespawn)return;
+            timer.Once(1f,()=>{
+                if(!settings.LibraryRestoreOnRespawn||!LibrarySafe(p)||libraryUis.ContainsKey(p.userID)||p.tattooHeadCrc!=0||p.tattooBodyCrc!=0||!File.Exists(LibraryPath(p.userID,"recovery.bin")))return;
+                long started=Stopwatch.GetTimestamp();
+                try{SendReply(p,QueueLibraryIo(p,p.userID,new[]{"restore"}));}
+                catch(Exception ex){SendReply(p,"Automatic library recovery failed: "+ex.GetBaseException().Message);}
+                finally{LibraryTiming(started);}
+            });
+        }
+        // A persistent moderation quarantine covers ALL personal versions, undo and
+        // auto-save, even after reload or config changes. Admin backups are separate.
+        private void QuarantineLibrary(ulong id,bool force=false)
+        {
+            if(!libraryReady)throw new IOException("Library storage unavailable; moderation cannot safely invalidate saved tattoos.");
+            InvalidateLibraryPreviews(id);
+            string dir=LibraryDir(id);Directory.CreateDirectory(dir);
+            var files=Directory.GetFiles(dir);
+            bool has=false;foreach(string path in files)
+            {
+                string name=Path.GetFileName(path);
+                if(name=="designs.bin"||name=="recovery.bin"||name=="undo.bin"||name=="review.lock"){has=true;break;}
+            }
+            if(!has&&!force)return;
+            string marker=LibraryPath(id,"review.lock");
+            if(!File.Exists(marker))
+            {
+                AtomicWrite(marker,stream=>{byte[] stamp=System.Text.Encoding.UTF8.GetBytes(DateTime.UtcNow.ToString("o"));stream.Write(stamp,0,stamp.Length);});
+                foreach(var p in BasePlayer.activePlayerList)if(p.userID==id&&p.IsConnected)
+                    SendReply(p,"Your saved tattoos are under moderator review; personal recovery is temporarily locked.");
+            }
+            recoveryCrcs.Remove(id);
+            foreach(var ui in new List<LibraryUi>(libraryUis.Values))if(ui.Target==id&&!ui.Admin)CloseLibrary(ui.Actor);
+        }
+        private string PurgeLibrary(ulong id)
+        {
+            QuarantineLibrary(id,true);InvalidateLibraryPreviews(id);
+            foreach(string file in new[]{"designs.bin","recovery.bin","undo.bin"})File.Delete(LibraryPath(id,file));
+            recoveryCrcs.Remove(id);File.Delete(LibraryPath(id,"review.lock"));
+            return "All personal saved designs, recovery and undo deleted; library released.";
+        }
+        private string ReleaseLibrary(ulong id)
+        {
+            if(!libraryReady)throw new IOException("Library storage unavailable.");
+            if(NativeBusy(id)||RemoteLocked(id)||jobs.ContainsKey(id))throw new InvalidOperationException("Finish the target tattoo session before releasing saved designs.");
+            // Explicit moderator approval of all retained snapshots.
+            InvalidateLibraryPreviews(id);File.Delete(LibraryPath(id,"review.lock"));return "Library released; all retained snapshots are authorized for personal restoration.";
+        }
+        private string DeleteLibraryVersion(ulong id,LibraryData data,string key,int number)
+        {
+            var d=FindLibraryDesign(data,key);if(d==null)throw new InvalidDataException("Design not found.");
+            if(number==0)data.Designs.Remove(d);
+            else
+            {
+                var v=FindLibraryVersion(d,number);if(v==null)throw new InvalidDataException("Version not found.");
+                d.Versions.Remove(v);if(d.Versions.Count==0)data.Designs.Remove(d);
+            }
+            WriteLibrary(id,data,true);return number==0?"Design deleted.":"Version deleted.";
+        }
+        private void CloseLibrary(BasePlayer p)
+        {
+            if(p==null)return;LibraryUi ui;if(libraryUis.TryGetValue(p.userID,out ui))CloseLibraryPreview(ui);libraryUis.Remove(p.userID);
+            if(p.IsConnected)CuiHelper.DestroyUi(p,LibraryRoot);
+        }
+        private void PruneLibraries()
+        {
+            foreach(var ui in new List<LibraryUi>(libraryUis.Values))
+            {
+                if(ui.Actor==null){CloseLibraryPreview(ui);foreach(var kv in new List<KeyValuePair<ulong,LibraryUi>>(libraryUis))if(kv.Value==ui)libraryUis.Remove(kv.Key);continue;}
+                if(!ui.Actor.IsConnected||Time.realtimeSinceStartup-ui.Last>600f||
+                    (ui.Admin?!CanModerate(ui.Actor):!LibraryAllowed(ui.Actor)))CloseLibrary(ui.Actor);
+            }
+        }
+        private void OpenLibrary(BasePlayer p,ulong target=0,bool admin=false)
+        {
+            if(p==null||!p.IsConnected)return;
+            if(admin?!CanModerate(p):!LibraryAllowed(p))
+            {SendReply(p,LibraryLocked(p.userID)?"Tattoo library under review or unavailable.":"Tattoo library access requires "+LibraryPerm+".");return;}
+            if(NativeBusy(p.userID)||p.HasTattooArtist()||jobs.ContainsKey(p.userID)){SendReply(p,"Finish your native session or active import first.");return;}
+            Editor e;
+            if(editors.TryGetValue(p.userID,out e)&&(e.Busy||HasUnsaved(e)||e.RenderJob!=null||e.PendingRender))
+            {SendReply(p,"Apply or discard the pending Creative Studio design first.");return;}
+            CloseEditor(p);CloseModeration(p);CloseLibrary(p);
+            var ui=new LibraryUi{Actor=p,Target=admin?target:p.userID,Admin=admin,Last=Time.realtimeSinceStartup};
+            libraryUis[p.userID]=ui;DrawLibrary(ui);
+        }
+        private void LibraryLabel(CuiElementContainer c,string text,float x,float y,float w,float h,int size=14)
+        {
+            c.Add(new CuiLabel{Text={Text=text,FontSize=size,Align=TextAnchor.MiddleLeft,Color="0.87 0.91 0.95 1"},
+                RectTransform={AnchorMin=A(x,y),AnchorMax=A(x+w,y+h)}},LibraryRoot);
+        }
+        private void LibraryButton(CuiElementContainer c,LibraryUi ui,string label,string cmd,float x,float y,float w,float h,bool danger=false,bool active=false)
+        {
+            c.Add(new CuiButton{Button={Color=danger?"0.53 0.22 0.20 1":active?"0.16 0.42 0.45 1":"0.18 0.31 0.36 1",
+                Command="tsa.library "+ui.Token+" "+cmd},Text={Text=label,FontSize=13,Align=TextAnchor.MiddleCenter},
+                RectTransform={AnchorMin=A(x,y),AnchorMax=A(x+w,y+h)}},LibraryRoot);
+        }
+        private void DrawLibrary(LibraryUi ui)
+        {
+            var p=ui.Actor;if(p==null||!p.IsConnected)return;
+            if(ui.Admin?!CanModerate(p):!LibraryAllowed(p)){CloseLibrary(p);return;}
+            if(ui.Preview!=null){DrawLibraryPreview(ui);return;}
+            ui.Token=Guid.NewGuid().ToString("N");
+            var c=new CuiElementContainer();
+            c.Add(new CuiPanel{Image={Color="0.075 0.095 0.12 0.98"},RectTransform={AnchorMin="0.07 0.07",AnchorMax="0.93 0.93"},CursorEnabled=true,KeyboardEnabled=true},"Overlay",LibraryRoot);
+            LibraryLabel(c,ui.Admin?"TATTOO SIGN ARTIST / LIBRARY MODERATION":"TATTOO SIGN ARTIST / TATTOO LIBRARY",.035f,.925f,.75f,.05f,20);
+            LibraryButton(c,ui,"CLOSE","close",.86f,.925f,.105f,.045f);
+            if(ui.Admin)LibraryButton(c,ui,"MODERATION","moderation",.70f,.925f,.15f,.045f);
+            try
+            {
+                var data=ReadLibrary(ui.Target,true);bool locked=LibraryLocked(ui.Target);
+                LibraryLabel(c,(ui.Admin?"TARGET: "+ui.Target+" | ":"")+"Saved designs: "+data.Designs.Count+" | "+(locked?"UNDER REVIEW":"AVAILABLE"),.035f,.87f,.91f,.04f,14);
+                LibraryLabel(c,ui.Admin?"01   PLAYER DESIGNS":"01   YOUR DESIGNS",.035f,.81f,.35f,.04f,15);
+                int pageMax=Math.Max(0,(data.Designs.Count-1)/7);ui.Page=Math.Max(0,Math.Min(pageMax,ui.Page));
+                var selected=FindLibraryDesign(data,ui.Selected);
+                if(selected==null&&data.Designs.Count>0){selected=data.Designs[ui.Page*7];ui.Selected=selected.Id;ui.VersionPage=0;}
+                for(int i=0;i<7&&ui.Page*7+i<data.Designs.Count;i++)
+                {
+                    var d=data.Designs[ui.Page*7+i];
+                    LibraryButton(c,ui,d.Name+"   ("+d.Versions.Count+")","select "+d.Id,.035f,.74f-i*.07f,.32f,.06f,false,d==selected);
+                }
+                LibraryButton(c,ui,"<","prev",.035f,.245f,.09f,.045f);
+                LibraryLabel(c,(ui.Page+1)+" / "+(pageMax+1),.14f,.245f,.10f,.045f);
+                LibraryButton(c,ui,">","next",.265f,.245f,.09f,.045f);
+                if(!ui.Admin)
+                {
+                    LibraryLabel(c,"NEW DESIGN NAME (press Enter)",.035f,.19f,.32f,.035f,12);
+                    c.Add(new CuiPanel{Image={Color="0.12 0.17 0.21 1"},RectTransform={AnchorMin=A(.035f,.14f),AnchorMax=A(.355f,.185f)}},LibraryRoot,"TSA.Library.Name");
+                    c.Add(new CuiElement{Parent="TSA.Library.Name",Components={new CuiInputFieldComponent{Text=ui.Name,Command="tsa.library "+ui.Token+" name",CharsLimit=40,FontSize=13,Align=TextAnchor.MiddleLeft,Color="0.94 0.96 1 1",NeedsKeyboard=true},new CuiRectTransformComponent{AnchorMin="0.02 0",AnchorMax="0.98 1"}}});
+                    LibraryButton(c,ui,"SAVE CURRENT TATTOOS","save",.035f,.085f,.32f,.045f,false,true);
+                }
+                LibraryLabel(c,"02   VERSION HISTORY",.385f,.81f,.58f,.04f,15);
+                if(selected!=null)
+                {
+                    LibraryLabel(c,selected.Name,.385f,.755f,.45f,.04f,17);
+                    LibraryButton(c,ui,"DELETE DESIGN","deleteall "+selected.Id,.795f,.755f,.17f,.045f,true);
+                    int vMax=Math.Max(0,(selected.Versions.Count-1)/5);ui.VersionPage=Math.Max(0,Math.Min(vMax,ui.VersionPage));
+                    for(int i=0;i<5&&ui.VersionPage*5+i<selected.Versions.Count;i++)
+                    {
+                        var v=selected.Versions[selected.Versions.Count-1-ui.VersionPage*5-i];float y=.685f-i*.075f;
+                        LibraryLabel(c,"v"+v.Number+(v==selected.Versions[selected.Versions.Count-1]?"  LATEST":""),.385f,y+.015f,.24f,.03f,12);
+                        LibraryLabel(c,new DateTime(v.Ticks,DateTimeKind.Utc).ToString("yyyy-MM-dd HH:mm")+" UTC",.385f,y-.006f,.24f,.025f,11);
+                        LibraryLabel(c,"Head: "+(v.HasHead?"Yes":"No")+"   Body: "+(v.HasBody?"Yes":"No"),.385f,y-.029f,.24f,.027f,11);
+                        LibraryButton(c,ui,"PREVIEW","preview "+selected.Id+" "+v.Number,ui.Admin ? .745f : .635f,y,.105f,.05f,false,true);
+                        if(!ui.Admin)LibraryButton(c,ui,"WEAR","wear "+selected.Id+" "+v.Number,.745f,y,.105f,.05f,false,true);
+                        LibraryButton(c,ui,"DELETE","delete "+selected.Id+" "+v.Number,.86f,y,.105f,.05f,true);
+                    }
+                    LibraryButton(c,ui,"<","vprev",.385f,.285f,.085f,.04f);
+                    LibraryLabel(c,(ui.VersionPage+1)+" / "+(vMax+1),.49f,.285f,.11f,.04f);
+                    LibraryButton(c,ui,">","vnext",.61f,.285f,.085f,.04f);
+                    if(!ui.Admin)LibraryButton(c,ui,"SAVE NEW VERSION","version "+selected.Id,.715f,.285f,.25f,.045f,false,true);
+                }
+                else LibraryLabel(c,"Save a finished tattoo to begin your collection.",.385f,.70f,.58f,.07f,14);
+                LibraryLabel(c,"03   RECOVERY",.385f,.225f,.58f,.035f,15);
+                bool auto=File.Exists(LibraryPath(ui.Target,"recovery.bin")),undo=File.Exists(LibraryPath(ui.Target,"undo.bin"));
+                LibraryLabel(c,"Auto-save: "+(auto?"Available":"None")+"   Undo: "+(undo?"Available":"None"),.385f,.185f,.31f,.035f,11);
+                if(auto)LibraryButton(c,ui,"VIEW AUTO-SAVE","snapshotpreview recovery",.705f,.185f,.13f,.035f);
+                if(undo)LibraryButton(c,ui,"VIEW UNDO","snapshotpreview undo",.84f,.185f,.125f,.035f);
+                if(ui.Admin)
+                {
+                    LibraryButton(c,ui,"QUARANTINE","lock",.035f,.14f,.32f,.045f,true);
+                    LibraryButton(c,ui,"RELEASE (APPROVE SAVES)","release",.035f,.085f,.32f,.045f,true);
+                    LibraryButton(c,ui,"PURGE ALL PERSONAL SAVES","purge",.385f,.13f,.58f,.045f,true);
+                }
+                else
+                {
+                    if(auto)LibraryButton(c,ui,"RESTORE AUTO-SAVE","restore",.385f,.13f,.28f,.045f,false,true);
+                    if(undo)LibraryButton(c,ui,"UNDO LAST APPLY","undo",.685f,.13f,.28f,.045f);
+                    if(PersonalPermission(p))LibraryButton(c,ui,"CREATIVE STUDIO","studio",.385f,.075f,.28f,.045f);
+                    if(settings.EnableNative3D&&NativePermission(p))LibraryButton(c,ui,"NATIVE EDITOR","native",.685f,.075f,.28f,.045f);
+                }
+                if(ui.Confirm!=""&&Time.realtimeSinceStartup<=ui.ConfirmUntil)
+                {
+                    LibraryLabel(c,ui.Confirm=="release"?"Approve ALL retained saves?":"Confirm: "+ui.Confirm.Split(' ')[0]+"?",.035f,.035f,.32f,.035f,13);
+                    LibraryButton(c,ui,"CONFIRM","confirm",.385f,.025f,.18f,.04f,true);
+                    LibraryButton(c,ui,"CANCEL","dismiss",.575f,.025f,.18f,.04f);
+                }
+                else {ui.Confirm="";LibraryLabel(c,ui.Message,.035f,.025f,.78f,.04f,12);}
+            }
+            catch(Exception ex){LibraryLabel(c,"Library read failed: "+ex.GetBaseException().Message,.035f,.70f,.93f,.10f,14);}
+            LibraryLabel(c,"Made by Snus",.85f,.015f,.13f,.03f,12);
+            CuiHelper.DestroyUi(p,LibraryRoot);SendUi(p,c);
+        }
+        private static bool LibraryDestructive(string op)
+        {return op=="delete"||op=="deleteall"||op=="purge"||op=="release"||op=="lock"||op=="wear"||op=="restore"||op=="undo";}
+        private string LibraryAction(BasePlayer p,ulong id,bool admin,string[] args)
+        {
+            if(args.Length==0)throw new InvalidDataException("Library command required.");
+            string op=args[0],key=args.Length>1?args[1]:"";int number;
+            if(admin)
+            {
+                if(!CanModerate(p))throw new InvalidOperationException("Moderation permission required.");
+                if(op!="purge"&&op!="release"&&op!="lock"&&op!="deleteall"&&op!="delete")throw new InvalidDataException("Unknown library moderation command.");
+                Audit(p,id,"library-"+op,"requested");
+                string result;
+                if(op=="purge"&&args.Length==1)result=PurgeLibrary(id);
+                else if(op=="release"&&args.Length==1)result=ReleaseLibrary(id);
+                else if(op=="lock"&&args.Length==1){QuarantineLibrary(id,true);result="Library quarantined.";}
+                else if(op=="deleteall"&&args.Length==2){QuarantineLibrary(id,true);result=DeleteLibraryVersion(id,ReadLibrary(id),key,0);}
+                else if(op=="delete"&&args.Length==3&&int.TryParse(args[2],out number)&&number>0){QuarantineLibrary(id,true);result=DeleteLibraryVersion(id,ReadLibrary(id),key,number);}
+                else throw new InvalidDataException("Unknown library moderation command.");
+                AuditResult(p,id,"library-"+op,"success");return result;
+            }
+            return QueueLibraryIo(p,id,args);
+        }
+        // Workers only read saved files and prepare unique staging files. All
+        // canonical publication and Rust texture operations stay on main thread.
+        private sealed class LibraryIo
+        {
+            public BasePlayer Player;
+            public ulong Id;
+            public string Op,Key,Temp;
+            public uint Head,Body;
+            public int Version,MaxDesigns,MaxVersions;
+            public long Limit;
+            public LibraryPair Captured;
+            public Task<LibraryIoResult> Task;
+            public volatile bool Cancelled;
+        }
+        private sealed class LibraryIoResult
+        {
+            public LibraryPair Pair;
+            public LibrarySnapshot Snapshot;
+            public string Message;
+            public bool Publish;
+        }
+        private readonly Dictionary<ulong,LibraryIo> libraryIo=new Dictionary<ulong,LibraryIo>();
+        private long libraryIoCompleted,libraryIoCancelled,libraryIoWorkerTicks,libraryIoPublishMax;
+        private static void DeleteLibraryTemp(LibraryIo work)
+        {
+            if(work.Temp==null)return;
+            try{File.Delete(work.Temp);}catch{}
+        }
+        private void CancelLibraryIo(ulong id)
+        {
+            LibraryIo work;if(!libraryIo.TryGetValue(id,out work))return;
+            work.Cancelled=true;
+            if(work.Task!=null&&work.Task.IsCompleted)DeleteLibraryTemp(work);
+        }
+        private string QueueLibraryIo(BasePlayer p,ulong id,string[] args)
+        {
+            if(p==null||id!=p.userID||!LibrarySafe(p))throw new InvalidOperationException("Library access denied or tattoo session busy.");
+            if(libraryIo.ContainsKey(id))throw new InvalidOperationException("A library operation is still running.");
+            if(libraryIo.Count>=4||Volatile.Read(ref workerCount)>=workerLimit)throw new InvalidOperationException("Library workers busy. Try again shortly.");
+            float next;if(libraryActionCooldown.TryGetValue(id,out next)&&Time.realtimeSinceStartup<next)
+                throw new InvalidOperationException("Wait one second between library operations.");
+            string op=args[0],key=args.Length>1?args[1]:"";int number=0;
+            if(op=="save"&&args.Length>=2){key=string.Join(" ",args,1,args.Length-1).Trim();if(!LibraryNameValid(key))throw new InvalidDataException("Name: 1-40 letters, numbers, spaces, hyphens or underscores.");}
+            else if((op=="version"||op=="deleteall")&&args.Length==2){}
+            else if((op=="wear"||op=="delete")&&args.Length==3&&int.TryParse(args[2],out number)&&number>0){}
+            else if((op=="restore"||op=="undo"||op=="checkpoint")&&args.Length==1){}
+            else throw new InvalidDataException("Use /tsil library for the tattoo library.");
+            var work=new LibraryIo{Player=p,Id=id,Op=op,Key=key,Version=number,Head=p.tattooHeadCrc,Body=p.tattooBodyCrc,
+                MaxDesigns=settings.MaxLibraryDesigns,MaxVersions=settings.MaxLibraryVersions,Limit=(long)settings.MaxLibraryMiB*1048576};
+            if(op=="save"||op=="version"||op=="checkpoint")
+            {
+                work.Captured=CaptureLibraryPair(p);
+                if(work.Captured.EmptyPair)throw new InvalidDataException("There are no tattoos to save.");
+            }
+            if(op=="checkpoint"&&!settings.LibraryAutoSave)throw new InvalidOperationException("Auto-save is disabled.");
+            if(op=="save"||op=="version"||op=="delete"||op=="deleteall")
+                work.Temp=LibraryPath(id,"designs.bin."+Guid.NewGuid().ToString("N")+".stage");
+            libraryActionCooldown[id]=Time.realtimeSinceStartup+1f;libraryIo.Add(id,work);
+            Interlocked.Increment(ref workerCount);
+            try
+            {
+                work.Task=Task.Run(()=>{
+                    long start=Stopwatch.GetTimestamp();
+                    try{return PrepareLibraryIo(work);}
+                    finally{Interlocked.Add(ref libraryIoWorkerTicks,Stopwatch.GetTimestamp()-start);Interlocked.Decrement(ref workerCount);}
+                });
+                work.Task.ContinueWith(task=>{if(task.IsFaulted){var ignored=task.Exception;}if(work.Cancelled||task.IsFaulted||task.IsCanceled)DeleteLibraryTemp(work);});
+            }
+            catch{libraryIo.Remove(id);Interlocked.Decrement(ref workerCount);DeleteLibraryTemp(work);throw;}
+            return "Library operation queued...";
+        }
+        private LibraryIoResult PrepareLibraryIo(LibraryIo work)
+        {
+            if(work.Cancelled)return null;
+            string op=work.Op;
+            if(op=="restore"||op=="undo")return new LibraryIoResult{Snapshot=ReadLibrarySnapshotRaw(work.Id,op=="undo"?"undo.bin":"recovery.bin")};
+            if(op=="checkpoint")return new LibraryIoResult{Pair=work.Captured};
+            if(op=="wear")
+            {
+                var design=FindLibraryDesign(ReadLibrary(work.Id,true),work.Key);
+                if(design==null)throw new InvalidDataException("Design not found.");
+                return new LibraryIoResult{Pair=ReadLibraryPreviewPair(work.Id,design.Id,work.Version)};
+            }
+            var data=ReadLibrary(work.Id);
+            string message;
+            if(op=="save"||op=="version")
+            {
+                LibraryDesign d=null;
+                if(op=="version")
+                {d=FindLibraryDesign(data,work.Key);if(d==null)throw new InvalidDataException("Design not found.");}
+                else foreach(var item in data.Designs)if(string.Equals(item.Name,work.Key,StringComparison.OrdinalIgnoreCase)){d=item;break;}
+                if(d==null)
+                {
+                    if(data.Designs.Count>=work.MaxDesigns)throw new InvalidDataException("Design limit reached.");
+                    d=new LibraryDesign{Id=Guid.NewGuid().ToString("N"),Name=work.Key};data.Designs.Add(d);
+                }
+                if(d.Versions.Count>=work.MaxVersions)throw new InvalidDataException("Version limit reached. Delete an older version.");
+                if(d.Next==int.MaxValue)throw new InvalidDataException("Version number exhausted.");
+                d.Versions.Add(new LibraryVersion{Number=d.Next++,Ticks=DateTime.UtcNow.Ticks,Pair=work.Captured});
+                message=op=="save"?"Current tattoos saved.":"New version saved.";
+            }
+            else
+            {
+                var d=FindLibraryDesign(data,work.Key);if(d==null)throw new InvalidDataException("Design not found.");
+                if(op=="deleteall")data.Designs.Remove(d);
+                else
+                {
+                    var v=FindLibraryVersion(d,work.Version);if(v==null)throw new InvalidDataException("Version not found.");
+                    d.Versions.Remove(v);if(d.Versions.Count==0)data.Designs.Remove(d);
+                }
+                message=op=="deleteall"?"Design deleted.":"Version deleted.";
+            }
+            if(work.Cancelled)return null;
+            Directory.CreateDirectory(LibraryDir(work.Id));
+            using(var stream=new FileStream(work.Temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            {WriteLibraryStream(stream,data,op=="delete"||op=="deleteall"?LibraryHardBytes:work.Limit);stream.Flush(true);}
+            return new LibraryIoResult{Publish=true,Message=message};
+        }
+        private void PollLibraryIo()
+        {
+            if(stopping)return;
+            foreach(var work in new List<LibraryIo>(libraryIo.Values))
+            {
+                if(work.Task==null||!work.Task.IsCompleted)continue;
+                libraryIo.Remove(work.Id);
+                var p=work.Player;string message;
+                long start=Stopwatch.GetTimestamp();
+                try
+                {
+                    if(work.Cancelled||!LibrarySafe(p)||p.userID!=work.Id||p.tattooHeadCrc!=work.Head||p.tattooBodyCrc!=work.Body)
+                    {libraryIoCancelled++;throw new InvalidOperationException("Library operation cancelled: tattoo state, permissions or moderation changed.");}
+                    var result=work.Task.GetAwaiter().GetResult();
+                    if(result==null)throw new InvalidOperationException("Library operation cancelled.");
+                    if(result.Publish)
+                    {
+                        string path=LibraryPath(work.Id,"designs.bin");
+                        if(File.Exists(path))File.Replace(work.Temp,path,null);else File.Move(work.Temp,path);
+                        InvalidateLibraryPreviews(work.Id);
+                        if(work.Captured!=null)TrySaveRecovery(p,work.Captured);
+                        message=result.Message;
+                    }
+                    else if(work.Op=="checkpoint")
+                    {
+                        if(!settings.LibraryAutoSave)throw new InvalidOperationException("Auto-save is disabled.");
+                        CheckLibraryPair(result.Pair);
+                        WriteLibraryPair(work.Id,"recovery.bin",result.Pair);
+                        recoveryCrcs[work.Id]=((ulong)work.Head<<32)|work.Body;
+                        message="Recovery checkpoint saved.";
+                    }
+                    else if(result.Snapshot!=null)
+                    {
+                        bool undo=work.Op=="undo";
+                        if(undo&&(work.Head!=result.Snapshot.ExpectedH||work.Body!=result.Snapshot.ExpectedB))
+                            throw new InvalidOperationException("Tattoo changed since library apply. Undo is no longer valid.");
+                        message=WearLibraryPair(p,result.Snapshot.Pair,undo);
+                    }
+                    else message=WearLibraryPair(p,result.Pair);
+                    libraryIoCompleted++;
+                }
+                catch(Exception ex){message=ex.GetBaseException().Message;}
+                finally
+                {
+                    DeleteLibraryTemp(work);
+                    long elapsed=Stopwatch.GetTimestamp()-start;libraryIoPublishMax=Math.Max(libraryIoPublishMax,elapsed);LibraryTiming(start);
+                }
+                if(p!=null&&p.IsConnected)
+                {
+                    SendReply(p,message);
+                    LibraryUi ui;if(libraryUis.TryGetValue(p.userID,out ui)&&!ui.Admin)
+                    {ui.Message=message;if(work.Op=="save"&&message=="Current tattoos saved.")ui.Name="";DrawLibrary(ui);}
+                }
+                break; // one publication per poll
+            }
+        }
+        [ConsoleCommand("tsa.library")]
+        private void LibraryInput(ConsoleSystem.Arg arg)
+        {
+            var p=arg.Player();LibraryUi ui;
+            if(p==null||!libraryUis.TryGetValue(p.userID,out ui)||ui.Token!=arg.GetString(0,""))return;
+            if(ui.Admin?!CanModerate(p):!LibraryAllowed(p)){CloseLibrary(p);return;}
+            ui.Last=Time.realtimeSinceStartup;string op=arg.GetString(1,""),key=arg.GetString(2,"");
+            if(op=="close"){CloseLibrary(p);return;}
+            if(Time.realtimeSinceStartup<ui.NextInput)return;ui.NextInput=Time.realtimeSinceStartup+.25f;
+            if(ui.Preview!=null){LibraryPreviewInput(ui,op,key);return;}
+            if(op=="moderation"&&ui.Admin){OpenModeration(p,ui.Target);return;}
+            if(op=="preview")
+            {
+                int version;if(!int.TryParse(arg.GetString(3,""),out version)||version<=0)return;
+                try{OpenLibraryPreview(ui,key,version);}
+                catch(Exception ex){ui.Message=ex.GetBaseException().Message;DrawLibrary(ui);}
+                return;
+            }
+            if(op=="snapshotpreview"&&(key=="recovery"||key=="undo"))
+            {
+                try{OpenLibraryPreview(ui,key,0);}
+                catch(Exception ex){ui.Message=ex.GetBaseException().Message;DrawLibrary(ui);}
+                return;
+            }
+            if(op=="studio"&&!ui.Admin&&PersonalPermission(p)){CloseLibrary(p);OpenEditor(p);return;}
+            if(op=="native"&&!ui.Admin){StartNativeEditor(p,p,false);return;}
+            if(op=="name"&&!ui.Admin)
+            {
+                var words=new List<string>();for(int i=2;i<(arg.Args?.Length??0);i++)words.Add(arg.GetString(i,""));
+                string name=string.Join(" ",words.ToArray()).Trim();
+                if(LibraryNameValid(name))ui.Name=name;else ui.Message="Invalid design name.";
+                ui.Confirm="";DrawLibrary(ui);return;
+            }
+            if(op=="select"){ui.Selected=key;ui.VersionPage=0;ui.Confirm="";DrawLibrary(ui);return;}
+            if(op=="prev"||op=="next"){ui.Page+=op=="prev"?-1:1;ui.Selected=null;ui.Confirm="";DrawLibrary(ui);return;}
+            if(op=="vprev"||op=="vnext"){ui.VersionPage+=op=="vprev"?-1:1;ui.Confirm="";DrawLibrary(ui);return;}
+            if(op=="dismiss"){ui.Confirm="";DrawLibrary(ui);return;}
+            string[] args;
+            if(op=="confirm")
+            {
+                if(ui.Confirm==""||Time.realtimeSinceStartup>ui.ConfirmUntil){ui.Confirm="";DrawLibrary(ui);return;}
+                args=ui.Confirm.Split(' ');ui.Confirm="";
+            }
+            else
+            {
+                if(op=="save")args=new[]{"save",ui.Name};
+                else if(op=="wear"||op=="delete")args=new[]{op,key,arg.GetString(3,"")};
+                else if(op=="deleteall"||op=="version")args=new[]{op,key};
+                else if(op=="restore"||op=="undo"||op=="checkpoint"||op=="purge"||op=="release"||op=="lock")args=new[]{op};
+                else return;
+                if(LibraryDestructive(op)){ui.Confirm=string.Join(" ",args);ui.ConfirmUntil=Time.realtimeSinceStartup+30f;DrawLibrary(ui);return;}
+                ui.Confirm="";
+            }
+            long started=Stopwatch.GetTimestamp();
+            try{ui.Message=LibraryAction(p,ui.Target,ui.Admin,args);}
+            catch(Exception ex){ui.Message=ex.GetBaseException().Message;}
+            finally{LibraryTiming(started);}
+            DrawLibrary(ui);
+        }
+        private string LibraryList(ulong id)
+        {
+            var data=ReadLibrary(id,true);var text=new System.Text.StringBuilder("Tattoo library: "+id+(LibraryLocked(id)?" [UNDER REVIEW]":""));
+            foreach(var d in data.Designs)
+            {
+                text.Append("\n").Append(d.Name).Append(" [").Append(d.Id).Append("]:");
+                foreach(var v in d.Versions)text.Append(" v").Append(v.Number);
+            }
+            text.Append("\nAuto-save: ").Append(File.Exists(LibraryPath(id,"recovery.bin"))).Append(" | Undo: ").Append(File.Exists(LibraryPath(id,"undo.bin")));
+            return text.ToString();
+        }
+        private void HandleLibrary(BasePlayer p,string[] args)
+        {
+            if(!LibraryAllowed(p)){if(p!=null)SendReply(p,LibraryLocked(p.userID)?"Your tattoo library is under review or unavailable.":"Library access requires "+LibraryPerm+" and enabled library mode.");return;}
+            if(args.Length==0||args[0]=="gui"){OpenLibrary(p);return;}
+            long start=Stopwatch.GetTimestamp();
+            try
+            {
+                if(args[0]=="list"&&args.Length==1)SendReply(p,LibraryList(p.userID));
+                else if(args[0]=="help")SendReply(p,"/tsil library | /tsil library save <name> | /tsil library list | /tsil library wear <design-id> <version> | /tsil library restore | /tsil library undo | /tsil library checkpoint");
+                else if(args[0]=="save"||args[0]=="wear"||args[0]=="restore"||args[0]=="undo"||args[0]=="checkpoint")SendReply(p,LibraryAction(p,p.userID,false,args));
+                else SendReply(p,"Use /tsil library help or the library GUI.");
+                LibraryUi ui;if(libraryUis.TryGetValue(p.userID,out ui)&&!ui.Admin)DrawLibrary(ui);
+            }
+            catch(Exception ex){SendReply(p,"Library: "+ex.GetBaseException().Message);}
+            finally{LibraryTiming(start);}
+        }
+        private void HandleLibraryAdmin(BasePlayer actor,string[] args)
+        {
+            if(!CanModerate(actor))return;
+            if(args.Length<2){AdminReply(actor,"library <player|SteamID64> [list|lock|release|purge|delete <design-id> <version>|deleteall <design-id>]");return;}
+            ulong id;string error;
+            if(!SteamId(args[1],out id))
+            {var target=ResolveModerationPlayer(args[1],out error);if(target==null){AdminReply(actor,error);return;}id=target.userID;}
+            if(args.Length==2&&!ReferenceEquals(actor,null)){OpenLibrary(actor,id,true);return;}
+            long start=Stopwatch.GetTimestamp();
+            try
+            {
+                if(args.Length==2||args.Length==3&&args[2]=="list")AdminReply(actor,LibraryList(id));
+                else{var action=new string[args.Length-2];Array.Copy(args,2,action,0,action.Length);AdminReply(actor,LibraryAction(actor,id,true,action));}
+            }
+            catch(Exception ex){AdminReply(actor,"Library moderation failed: "+ex.GetBaseException().Message);}
+            finally{LibraryTiming(start);}
+        }
+
+
+        // Read-only library inspection. Never apply the selected pair to a player.
+        private sealed class LibraryPreview
+        {
+            public string Design,Name,Gender="male",Side="front",Message="Loading saved textures...";
+            public int Version;
+            public bool Stale,Failed;
+            public float Deadline;
+            public Task<LibraryPair> Read;
+            public LibraryPair Pair;
+            public Color32[] Head,Body;
+            public Task<byte[]> Render;
+            public Job Cancel;
+            public string RenderKey;
+            public NetworkableId Entity;
+            public uint Crc;
+            public string Key {get{return Gender+"-"+Side;}}
+        }
+        private long libraryPreviewReads,libraryPreviewRenders,libraryPreviewDecodeTicks,libraryPreviewDecodeMax,libraryPreviewWorkerTicks;
+        private sealed class LibraryCachedPreview
+        {
+            public ulong Owner;
+            public byte[] Png;
+            public long Used;
+        }
+        private readonly Dictionary<string,LibraryCachedPreview> libraryPreviewCache=new Dictionary<string,LibraryCachedPreview>();
+        private long libraryCacheBytes,libraryCacheClock,libraryCacheHits,libraryCacheMisses;
+        private bool LibraryPreviewAllowed(LibraryUi ui)
+        {return ui!=null&&ui.Actor!=null&&ui.Actor.IsConnected&&(ui.Admin?CanModerate(ui.Actor):ui.Target==ui.Actor.userID&&LibraryAllowed(ui.Actor));}
+        private string LibraryCacheKey(LibraryUi ui,LibraryPreview v)
+        {return ui.Target.ToString(CultureInfo.InvariantCulture)+":"+v.Design+":"+v.Version+":"+v.Key;}
+        private void CacheLibraryPreview(LibraryUi ui,LibraryPreview v,byte[] bytes)
+        {
+            long cap=(long)settings.LibraryPreviewCacheMiB*1048576;
+            if(cap==0||bytes.Length>cap)return;
+            string key=LibraryCacheKey(ui,v);
+            LibraryCachedPreview old;
+            if(libraryPreviewCache.TryGetValue(key,out old)){libraryCacheBytes-=old.Png.Length;libraryPreviewCache.Remove(key);}
+            while(libraryPreviewCache.Count>=64||libraryCacheBytes+bytes.Length>cap)
+            {
+                string oldest=null;long stamp=long.MaxValue;
+                foreach(var entry in libraryPreviewCache)if(entry.Value.Used<stamp){stamp=entry.Value.Used;oldest=entry.Key;}
+                if(oldest==null)break;
+                libraryCacheBytes-=libraryPreviewCache[oldest].Png.Length;libraryPreviewCache.Remove(oldest);
+            }
+            libraryPreviewCache[key]=new LibraryCachedPreview{Owner=ui.Target,Png=bytes,Used=++libraryCacheClock};libraryCacheBytes+=bytes.Length;
+        }
+        private void InvalidateLibraryPreviews(ulong id)
+        {
+            CancelLibraryIo(id);
+            foreach(var entry in new List<KeyValuePair<string,LibraryCachedPreview>>(libraryPreviewCache))
+                if(entry.Value.Owner==id){libraryCacheBytes-=entry.Value.Png.Length;libraryPreviewCache.Remove(entry.Key);}
+            foreach(var ui in libraryUis.Values)
+                if(ui.Target==id&&ui.Preview!=null){ui.Preview.Stale=true;if(ui.Preview.Cancel!=null)ui.Preview.Cancel.Cancelled=true;}
+        }
+        private void ReleaseLibraryPreviewImage(LibraryPreview v)
+        {
+            if(v.Crc==0)return;
+            try
+            {
+                if(FileStorage.server!=null&&FileStorage.server.GetCrc(v.Entity,(ulong)v.Crc)==v.Crc)
+                    FileStorage.server.Remove(v.Entity,(ulong)v.Crc);
+            }
+            catch(Exception ex){PrintWarning("Library preview cleanup: "+ex.Message);}
+            finally{v.Crc=0;}
+        }
+        private void CloseLibraryPreview(LibraryUi ui)
+        {
+            var v=ui.Preview;if(v==null)return;
+            ui.Preview=null;if(v.Cancel!=null)v.Cancel.Cancelled=true;
+            ReleaseLibraryPreviewImage(v);
+            v.Head=null;v.Body=null;v.Pair=null;
+        }
+        private void OpenLibraryPreview(LibraryUi ui,string design,int version)
+        {
+            if(!LibraryPreviewAllowed(ui)||!libraryReady)return;
+            // Re-resolve the selection on the server; never accept file paths or texture bytes from the client.
+            string name;
+            if(version==0&&(design=="recovery"||design=="undo"))
+            {
+                if(!File.Exists(LibraryPath(ui.Target,design+".bin")))throw new InvalidDataException("Snapshot no longer exists.");
+                name=design=="recovery"?"Auto-save":"Undo snapshot";
+            }
+            else
+            {
+                var d=FindLibraryDesign(ReadLibrary(ui.Target,true),design);
+                if(FindLibraryVersion(d,version)==null)throw new InvalidDataException("Saved version no longer exists.");
+                design=d.Id;name=d.Name;
+            }
+            int count=0;foreach(var other in libraryUis.Values)if(other.Preview!=null&&other!=ui)count++;
+            if(count>=Math.Min(4,settings.MaxOpenEditors))throw new InvalidOperationException("Too many active library inspections. Close another preview first.");
+            CloseLibraryPreview(ui);ui.Confirm="";
+            ui.Preview=new LibraryPreview{Design=design,Name=name,Version=version,Deadline=Time.realtimeSinceStartup+30f};
+            DrawLibraryPreview(ui);
+        }
+        // Scan the texture table without loading unrelated texture bytes. Read from
+        // one open file handle, so atomic replacement cannot mix two revisions.
+        private LibraryPair ReadLibraryPreviewPair(ulong id,string design,int version)
+        {
+            string path=LibraryPath(id,"designs.bin");
+            using(var fs=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete))
+            using(var r=new BinaryReader(fs))
+            {
+                if(fs.Length>LibraryHardBytes||r.ReadInt32()!=LibraryMagic||r.ReadInt32()!=1)throw new InvalidDataException("Unknown or oversized library.");
+                int count=r.ReadInt32();
+                if(count<0||count>2000)throw new InvalidDataException("Invalid texture table.");
+                var offsets=new long[count];var sizes=new int[count];
+                for(int i=0;i<count;i++)
+                {
+                    offsets[i]=fs.Position;
+                    int n=r.ReadInt32();r.ReadUInt32();
+                    if(n<0||n>NativeLimit(1)||n>fs.Length-fs.Position)throw new InvalidDataException("Invalid texture table length.");
+                    sizes[i]=n;fs.Seek(n,SeekOrigin.Current);
+                }
+                int designs=r.ReadInt32();if(designs<0||designs>50)throw new InvalidDataException("Invalid design count.");
+                int selectedH=-1,selectedB=-1;
+                var ids=new HashSet<string>();var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                for(int i=0;i<designs;i++)
+                {
+                    string key=new Guid(ReadLibraryBytes(r,16)).ToString("N"),name=r.ReadString();
+                    int next=r.ReadInt32(),versions=r.ReadInt32();
+                    if(!LibraryNameValid(name)||!names.Add(name)||!ids.Add(key)||next<2||versions<1||versions>20)
+                        throw new InvalidDataException("Invalid design metadata.");
+                    int last=0;
+                    for(int j=0;j<versions;j++)
+                    {
+                        int number=r.ReadInt32();long ticks=r.ReadInt64();int h=r.ReadInt32(),b=r.ReadInt32();
+                        if(number<=last||number>=next||ticks<DateTime.MinValue.Ticks||ticks>DateTime.MaxValue.Ticks
+                            ||h<0||h>=count||b<0||b>=count||sizes[h]>NativeLimit(0))
+                            throw new InvalidDataException("Invalid version metadata.");
+                        if(key==design&&number==version){selectedH=h;selectedB=b;}
+                        last=number;
+                    }
+                }
+                if(fs.Position!=fs.Length||selectedH<0||selectedB<0)throw new InvalidDataException("Saved version missing or invalid.");
+                fs.Position=offsets[selectedH];var head=ReadLibraryTexture(r,NativeLimit(0));
+                fs.Position=offsets[selectedB];var body=ReadLibraryTexture(r,NativeLimit(1));
+                return new LibraryPair{Head=head,Body=body};
+            }
+        }
+        private Color32[] DecodeLibraryPreviewTexture(byte[] raw,int region)
+        {
+            int w=WidthFor(region),h=HeightFor(region);
+            if(raw.Length==0)
+            {
+                if(region==0){if(blankHead==null)blankHead=new Color32[VHead];return blankHead;}
+                if(blankBody==null)blankBody=new Color32[VBody];return blankBody;
+            }
+            if(!ValidAdminTexture(raw,region))throw new InvalidDataException("Invalid native texture.");
+            Texture2D t=null;
+            try
+            {
+                t=new Texture2D(2,2,TextureFormat.RGBA32,false);
+                if(!t.LoadImage(raw,false)||t.width!=w||t.height!=h)throw new InvalidDataException("Saved texture is not native-sized.");
+                return t.GetPixels32();
+            }
+            finally{if(t!=null)UnityEngine.Object.Destroy(t);}
+        }
+        private void StoreLibraryPreview(LibraryPreview v,byte[] bytes)
+        {
+            if(CommunityEntity.ServerInstance==null||CommunityEntity.ServerInstance.net==null||FileStorage.server==null)
+                throw new InvalidOperationException("CUI image storage unavailable.");
+            // Session-specific ancillary metadata prevents sharing ownership of
+            // a CRC slot with Creative Studio or another library preview.
+            var entity=CommunityEntity.ServerInstance.net.ID;
+            for(int attempt=0;attempt<4;attempt++)
+            {
+                byte[] unique;
+                using(var output=new MemoryStream())
+                {
+                    output.Write(bytes,0,bytes.Length-12);
+                    PngChunk(output,"tEXt",System.Text.Encoding.ASCII.GetBytes("TSA Preview\0"+Guid.NewGuid().ToString("N")));
+                    output.Write(bytes,bytes.Length-12,12);unique=output.ToArray();
+                }
+                uint crc=FileStorage.ComputeCrc(unique);
+                if(crc==0||FileStorage.server.GetCrc(entity,(ulong)crc)!=0)continue;
+                FileStorage.server.StoreByCrc(entity,FileStorage.Type.png,unique);
+                v.Entity=entity;v.Crc=crc;return;
+            }
+            throw new InvalidOperationException("Could not allocate an isolated preview slot.");
+        }
+        private void FailLibraryPreview(LibraryUi ui,string error)
+        {
+            var v=ui.Preview;if(v==null)return;
+            v.Failed=true;if(v.Cancel!=null)v.Cancel.Cancelled=true;
+            ReleaseLibraryPreviewImage(v);v.Head=null;v.Body=null;v.Pair=null;
+            v.Message="Preview unavailable: "+error;DrawLibraryPreview(ui);
+        }
+        private void PollLibraryPreviews()
+        {
+            if(stopping)return;
+            foreach(var ui in new List<LibraryUi>(libraryUis.Values))
+            {
+                var v=ui.Preview;if(v==null)continue;
+                if(ui.Actor==null){CloseLibraryPreview(ui);continue;}
+                if(!LibraryPreviewAllowed(ui)){CloseLibrary(ui.Actor);continue;}
+                if(v.Stale)
+                {
+                    CloseLibraryPreview(ui);ui.Message="Saved library changed. Select a version again.";DrawLibrary(ui);continue;
+                }
+                if(v.Failed)continue;
+                try
+                {
+                    if(v.Crc!=0)continue;
+                    if(Time.realtimeSinceStartup>v.Deadline)throw new TimeoutException("Preview timed out. Go back and reopen.");
+                    if(v.Read!=null)
+                    {
+                        if(!v.Read.IsCompleted)continue;
+                        v.Pair=v.Read.GetAwaiter().GetResult();v.Read=null;libraryPreviewReads++;
+                    }
+                    if(v.Render!=null)
+                    {
+                        if(!v.Render.IsCompleted)continue;
+                        var task=v.Render;bool valid=!v.Cancel.Cancelled&&v.RenderKey==v.Key;
+                        v.Render=null;v.Cancel=null;
+                        if(valid)
+                        {
+                            byte[] bytes=task.GetAwaiter().GetResult();if(bytes==null)throw new InvalidDataException("Preview cancelled.");
+                            CacheLibraryPreview(ui,v,bytes);StoreLibraryPreview(v,bytes);libraryPreviewRenders++;v.Message="Read-only saved version. No tattoos applied.";DrawLibraryPreview(ui);break;
+                        }
+                        // Faults of obsolete tasks are observed by the continuation.
+                    }
+                    LibraryCachedPreview cached;
+                    if(v.Read==null&&v.Render==null&&libraryPreviewCache.TryGetValue(LibraryCacheKey(ui,v),out cached))
+                    {
+                        cached.Used=++libraryCacheClock;libraryCacheHits++;
+                        StoreLibraryPreview(v,cached.Png);v.Message="Cached read-only preview. No tattoos applied.";DrawLibraryPreview(ui);break;
+                    }
+                    if(Volatile.Read(ref workerCount)>=workerLimit)continue;
+                    if(v.Pair==null&&v.Head==null)
+                    {
+                        ulong target=ui.Target;string design=v.Design;int version=v.Version;
+                        Interlocked.Increment(ref workerCount);
+                        try
+                        {
+                            v.Read=Task.Run(()=>{
+                                long tick=Stopwatch.GetTimestamp();
+                                try{return version==0?ReadLibrarySnapshotRaw(target,design+".bin").Pair:ReadLibraryPreviewPair(target,design,version);}
+                                finally{Interlocked.Add(ref libraryPreviewWorkerTicks,Stopwatch.GetTimestamp()-tick);Interlocked.Decrement(ref workerCount);}
+                            });
+                        }
+                        catch{Interlocked.Decrement(ref workerCount);throw;}
+                        v.Read.ContinueWith(t=>{var ignored=t.Exception;},TaskContinuationOptions.OnlyOnFaulted);
+                        break;
+                    }
+                    VisualMap map;string error;
+                    if(!TryAcquireVisualMap(v.Key,out map,out error)){if(error!=null)throw new InvalidDataException(error);continue;}
+                    if(v.Head==null||v.Body==null)
+                    {
+                        long tick=Stopwatch.GetTimestamp();
+                        try
+                        {
+                            if(v.Head==null)v.Head=DecodeLibraryPreviewTexture(v.Pair.Head,0);
+                            else if(v.Body==null){v.Body=DecodeLibraryPreviewTexture(v.Pair.Body,1);v.Pair=null;}
+                        }
+                        finally{long elapsed=Stopwatch.GetTimestamp()-tick;libraryPreviewDecodeTicks+=elapsed;libraryPreviewDecodeMax=Math.Max(libraryPreviewDecodeMax,elapsed);}
+                        break; // At most one native texture decode per polling interval.
+                    }
+                    libraryCacheMisses++;var head=v.Head;var body=v.Body;var cancel=new Job();
+                    v.Cancel=cancel;v.RenderKey=v.Key;Interlocked.Increment(ref workerCount);
+                    try
+                    {
+                        v.Render=Task.Run(()=>{
+                            long tick=Stopwatch.GetTimestamp();
+                            try
+                            {
+                                if(cancel.Cancelled)return null;
+                                var image=MakeBodyPreview(map,head,body);
+                                return cancel.Cancelled?null:EncodeManagedPng(image,VW,VH,cancel);
+                            }
+                            finally{Interlocked.Add(ref libraryPreviewWorkerTicks,Stopwatch.GetTimestamp()-tick);Interlocked.Decrement(ref workerCount);}
+                        });
+                    }
+                    catch{v.Cancel=null;Interlocked.Decrement(ref workerCount);throw;}
+                    v.Render.ContinueWith(t=>{var ignored=t.Exception;},TaskContinuationOptions.OnlyOnFaulted);
+                    break;
+                }
+                catch(Exception ex){FailLibraryPreview(ui,ex.GetBaseException().Message);}
+            }
+        }
+        private void DrawLibraryPreview(LibraryUi ui)
+        {
+            if(!LibraryPreviewAllowed(ui)){CloseLibrary(ui.Actor);return;}
+            var p=ui.Actor;var v=ui.Preview;if(v==null)return;
+            ui.Token=Guid.NewGuid().ToString("N");
+            var c=new CuiElementContainer();
+            c.Add(new CuiPanel{Image={Color="0.075 0.095 0.12 0.98"},RectTransform={AnchorMin="0.07 0.07",AnchorMax="0.93 0.93"},CursorEnabled=true,KeyboardEnabled=true},"Overlay",LibraryRoot);
+            LibraryLabel(c,ui.Admin?"TATTOO SIGN ARTIST / SAVED DESIGN INSPECTION":"TATTOO SIGN ARTIST / DESIGN PREVIEW",.035f,.925f,.78f,.05f,20);
+            LibraryButton(c,ui,"CLOSE","close",.86f,.925f,.105f,.045f);
+            LibraryLabel(c,(ui.Admin?"TARGET: "+ui.Target+"   |   ":"")+v.Name+(v.Version==0?"":" / v"+v.Version),.035f,.87f,.92f,.04f,15);
+            LibraryButton(c,ui,"BACK TO LIBRARY","previewback",.035f,.79f,.24f,.05f);
+            LibraryLabel(c,"01   BODY MODEL",.035f,.71f,.24f,.04f,15);
+            LibraryButton(c,ui,"MALE","previewgender male",.035f,.65f,.115f,.05f,false,v.Gender=="male");
+            LibraryButton(c,ui,"FEMALE","previewgender female",.16f,.65f,.115f,.05f,false,v.Gender=="female");
+            LibraryLabel(c,"02   MODEL VIEW",.035f,.56f,.24f,.04f,15);
+            LibraryButton(c,ui,"FRONT","previewside front",.035f,.50f,.115f,.05f,false,v.Side=="front");
+            LibraryButton(c,ui,"BACK","previewside back",.16f,.50f,.115f,.05f,false,v.Side=="back");
+            LibraryButton(c,ui,"SIDE A","previewside side-a",.035f,.44f,.115f,.05f,false,v.Side=="side-a");
+            LibraryButton(c,ui,"SIDE B","previewside side-b",.16f,.44f,.115f,.05f,false,v.Side=="side-b");
+            LibraryLabel(c,"03   INSPECTION",.73f,.71f,.23f,.04f,15);
+            LibraryLabel(c,"Saved head and body textures",.73f,.64f,.235f,.05f,13);
+            LibraryLabel(c,"Read-only mannequin preview.\nThe player's appearance is unchanged.",.73f,.50f,.235f,.12f,13);
+            LibraryLabel(c,ui.Admin?"Back to Library to delete or review saved versions.":"Back to Library to wear or manage this design.",.73f,.35f,.235f,.12f,13);
+            c.Add(new CuiPanel{Image={Color="0.10 0.13 0.16 1"},RectTransform={AnchorMin="0.5 0.48",AnchorMax="0.5 0.48",OffsetMin="-140 -224",OffsetMax="140 224"}},LibraryRoot,"TSA.Library.Inspect.Image");
+            if(v.Crc!=0)c.Add(new CuiElement{Parent="TSA.Library.Inspect.Image",Components={new CuiRawImageComponent{Png=v.Crc.ToString(CultureInfo.InvariantCulture),Color="1 1 1 1"},new CuiRectTransformComponent{AnchorMin="0 0",AnchorMax="1 1"}}});
+            else c.Add(new CuiLabel{Text={Text=v.Failed?"Preview unavailable":"Loading saved design...",FontSize=15,Align=TextAnchor.MiddleCenter,Color="0.9 0.9 0.9 1"},RectTransform={AnchorMin="0 0",AnchorMax="1 1"}},"TSA.Library.Inspect.Image");
+            LibraryLabel(c,v.Message,.035f,.025f,.80f,.05f,13);
+            LibraryLabel(c,"Made by Snus",.85f,.015f,.13f,.03f,12);
+            CuiHelper.DestroyUi(p,LibraryRoot);SendUi(p,c);
+        }
+        private void LibraryPreviewInput(LibraryUi ui,string op,string key)
+        {
+            var v=ui.Preview;if(v==null||!LibraryPreviewAllowed(ui))return;
+            if(op=="previewback"){CloseLibraryPreview(ui);DrawLibrary(ui);return;}
+            if(v.Failed||v.Stale)return;
+            if(op=="previewgender"&&(key=="male"||key=="female"))
+            {if(v.Gender==key)return;v.Gender=key;}
+            else if(op=="previewside"&&(key=="front"||key=="back"||key=="side-a"||key=="side-b"))
+            {if(v.Side==key)return;v.Side=key;}
+            else return;
+            if(v.Cancel!=null)v.Cancel.Cancelled=true;
+            ReleaseLibraryPreviewImage(v);v.Deadline=Time.realtimeSinceStartup+30f;v.Message="Loading selected body view...";
+            DrawLibraryPreview(ui);
+        }
+
         private static uint Read32(byte[] b, int i) { return ((uint)b[i] << 24) | ((uint)b[i + 1] << 16) | ((uint)b[i + 2] << 8) | b[i + 3]; }
 
         private static uint[] BuildCrcTable()
@@ -3275,7 +4398,7 @@ namespace Oxide.Plugins
         private void OnPlayerDisconnected(BasePlayer p, string reason)
         {
             if (p == null) return;
-            CloseModeration(p);
+            CloseModeration(p);CloseLibrary(p);CancelLibraryIo(p.userID);recoveryCrcs.Remove(p.userID);libraryActionCooldown.Remove(p.userID);
             foreach (var active in new List<Job>(jobs.Values)) if (active.Admin && active.Actor == p) Cancel(active);
             CloseTargetEditors(p);
             Job job;
@@ -3292,6 +4415,10 @@ namespace Oxide.Plugins
         private void Unload()
         {
             stopping = true;
+            foreach(var ui in new List<LibraryUi>(libraryUis.Values)){if(ui.Actor!=null)CloseLibrary(ui.Actor);else CloseLibraryPreview(ui);}
+            foreach(var work in libraryIo.Values){work.Cancelled=true;if(work.Task!=null&&work.Task.IsCompleted)DeleteLibraryTemp(work);}
+            libraryIo.Clear();libraryPreviewCache.Clear();libraryCacheBytes=0;
+            libraryUis.Clear();recoveryCrcs.Clear();libraryActionCooldown.Clear();
             foreach(var session in new List<NativeSession>(nativeSessions.Values))
             {
                 if(session.Remote)AuditResult(session.Actor,session.TargetId,"native-3d","plugin-unload close-requested");
