@@ -39,13 +39,13 @@ These commands require the existing personal-access and moderation gates. Cache 
 
 Open `/tsil gui` for visual placement. Use the GUI for zoom, numeric transforms, mirroring, kept layers, explicit draft saving and recovery, download cancellation, and staged Apply. Drafts and layers do not modify the player's saved tattoos until Apply; Undo/Redo operate on committed changes within the editing session.
 
-## Native 3D (experimental, opt-in)
+## Native 3D (experimental, opt-in; independent permission since v0.8.3)
 
-- `/tsil native` — open your actual character in Rust's native editor.
+- `/tattoo` or `/tsil native` — open your own character in Rust's native editor (requires `tattoosignartist.native.use`, not custom-import permission).
 - `/tsil native status` — display native mode/session status.
 - `/tsil admin native <player>` — open a nearby player's native editor (moderator permission, in-game only).
 
-Enable `EnableNative3D` in the configuration first. Stand within 2.5 m for remote launch. Finish or discard the session in Rust before using custom PNG placement again. Native pending edits are not controlled by the plugin's undo/redo or cancel command.
+Enable `EnableNative3D` in the configuration first. Personal native permission is explicit even for Rust administrators. Import bans apply to personal native sessions launched through the plugin. Stand within 2.5 m for remote launch. Finish or discard the session in Rust before using custom PNG placement again. Native pending edits are not controlled by the plugin's undo/redo or cancel command.
 
 ## Moderation
 
@@ -53,6 +53,7 @@ Enable `EnableNative3D` in the configuration first. Stand within 2.5 m for remot
 /tsil admin help
 /tsil admin gui
 /tsil admin edit <player>
+/tsil admin native <player>
 /tsil admin inspect <player>
 /tsil admin clear <player> <head|body|both>
 /tsil admin restore <player> [backup-id]
@@ -65,4 +66,4 @@ Enable `EnableNative3D` in the configuration first. Stand within 2.5 m for remot
 /tsil admin set <player> both <head-url> <body-url> [mode] [background]
 ```
 
-Targets can be online or sleeping player entities, selected by SteamID64 or unique name match. Ban/unban also accept offline SteamID64. For server console/RCON, replace `/tsil admin` with `tattoosignartist.admin`; GUI/edit require an in-game moderator. Restore without an ID uses the previous backed-up state; `backups` lists available archives, and an ID selects a named archive. Destructive dashboard actions require confirmation by default; console commands retain their existing permission checks. Player chat replies are targeted, not global broadcasts.
+Targets can be online or sleeping player entities, selected by SteamID64 or unique name match. Ban/unban also accept offline SteamID64. For server console/RCON, replace `/tsil admin` with `tattoosignartist.admin`; GUI/edit/native require an in-game moderator. Restore without an ID uses the previous backed-up state; `backups` lists available archives, and an ID selects a named archive. Destructive dashboard actions require confirmation by default; console commands retain their existing permission checks. Player chat replies are targeted, not global broadcasts.
