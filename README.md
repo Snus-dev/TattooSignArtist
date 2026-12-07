@@ -4,7 +4,7 @@
 
 Advanced tattoo importing, visual placement and moderation for Rust dedicated servers running Oxide.
 
-![Version](https://img.shields.io/badge/version-0.8.3-blue)
+![Version](https://img.shields.io/badge/version-0.9.2-blue)
 ![Platform](https://img.shields.io/badge/platform-Rust%20%2F%20Oxide-orange)
 ![Language](https://img.shields.io/badge/language-C%23-blue)
 ![Status](https://img.shields.io/badge/status-server%20tested-brightgreen)
@@ -23,7 +23,7 @@ Thank you to the organisers, creators, players and everyone who supports the cau
 
 TattooSignArtist allows authorized players to import custom images and place them on their characters using an interactive visual body editor. Administrators can use the same editor to manage tattoos on other players, alongside a dedicated moderation dashboard.
 
-## Creative Studio — v0.8.3
+## Creative Studio — v0.9.2
 
 The Creative Studio build has been tested on a live Rust server by the maintainer. This release uses the original standalone mannequin editor; the experimental unified native 3D overlay is not included.
 
@@ -46,6 +46,19 @@ Servers can now allow players to paint their own tattoos using Rust's native edi
 - `tattoosignartist.admin` — moderation and remote editing.
 
 Use `/tattoo` or `/tsil native` for personal native editing when enabled. See [native-only server setup](#native-only-server-setup) below.
+
+## Tattoo Library (v0.9.2)
+
+Save complete native head and body textures as named designs with version history. Players can preview, wear, delete and restore their own saved tattoos independently of Creative Studio and native-editor access.
+
+- Open the library with `/tsil library` (requires `tattoosignartist.library.use`).
+- Save the current appearance, create new versions and wear an earlier version.
+- Inspect saved designs, recovery snapshots and undo snapshots on male or female mannequins from all eight views.
+- Use `/tsil library checkpoint` before radiation exposure and `/tsil library restore` to recover the saved appearance. Automatic radiation detection is not implemented.
+- Automatic recovery snapshots cover successful plugin-managed tattoo changes and named saves when enabled. Optional respawn recovery only attempts restoration when both tattoo regions are empty.
+- Moderators can inspect player libraries, including offline libraries by SteamID64, without applying their saved tattoos. Moderation changes quarantine retained personal saves where applicable; release explicitly approves all retained snapshots, while purge removes all designs, recovery and undo data.
+
+The original native texture resolution and existing model assets are unchanged. Personal named-design preparation and snapshot reads use background workers, while native application, rollback persistence and some library operations remain synchronous. Preview decoding is split across polling intervals and rendered PNGs are cached within configurable limits.
 
 ## Screenshots
 
@@ -128,6 +141,19 @@ Maintainer-reported server measurements:
 
 The observed maximum CUI time decreased by about 98%. These are separate live test sessions, not controlled or concurrent-user benchmarks. All eight maps loaded successfully in the v0.8.2 test (39.4 MiB of the 64 MiB Balanced cache). See [Commands](COMMANDS.md) for cache management and diagnostics.
 
+### Library performance (v0.9.2)
+
+Maintainer-reported live server observations:
+
+| Maximum measured operation | v0.9.1 | v0.9.2 |
+| --- | ---: | ---: |
+| Library operation | 31.4 ms | 20.5 ms |
+| View completion | 42.9 ms | 38.1 ms |
+| Library texture decode | 26.4 ms | 22.5 ms |
+| CUI serialization and publication | 1.2 ms | 1.8 ms |
+
+The v0.9.2 test recorded 10 preview-cache hits and 8 misses, eight loaded maps, and no map-loading failures. These measurements are from separate test sessions, not controlled benchmarks. The maintainer confirmed functionality in v0.9.2 and persistence across restart in v0.9.1. Concurrent-user stress testing and moderation race conditions have not been independently verified.
+
 ## Native 3D mode (experimental)
 
 Introduced in v0.7.0, the separate native mode provides an opt-in handoff to Rust's native tattoo editor, which renders the actual in-game character on the artist's client. Enable `EnableNative3D` in the plugin configuration and reload. Use `/tattoo` or `/tsil native` for your own character with `tattoosignartist.native.use`, or `/tsil admin native <player>` for a nearby target (within 2.5 metres) with moderation permission. The **Native 3D** button is shown in the relevant editor when enabled and authorized.
@@ -189,7 +215,8 @@ See [INSTALLATION.md](INSTALLATION.md) for further details.
 | --- | --- |
 | `tattoosignartist.use` | Import and edit your own tattoos, including for ordinary players. |
 | `tattoosignartist.native.use` | Open your own native Rust tattoo editor (requires enabled native mode). |
-| `tattoosignartist.admin` | Moderation dashboard, remote editing, backups/restoration, import bans, shared UV region changes and global diagnostics/cache management. |
+| `tattoosignartist.library.use` | Personal saved designs, mannequin previews and recovery (requires enabled library). |
+| `tattoosignartist.admin` | Library inspection/management, moderation dashboard, remote editing, backups/restoration, import bans, shared UV region changes and global diagnostics/cache management. |
 
 ### Native-only server setup
 
@@ -202,6 +229,14 @@ oxide.grant group admin tattoosignartist.admin
 ```
 
 Players can then open their own native editor using `/tattoo` or `/tsil native` without custom image importing. Check individual grants and inherited group permissions as well. Rust administrators may still use custom imports under the existing configurable exemption; personal native editing always requires the explicit native permission, including for Rust administrators. Moderators retain remote editing and moderation through `tattoosignartist.admin`. Grant `tattoosignartist.native.use` separately to any moderators who also need personal native editing.
+
+To also offer personal tattoo storage on a native-only server, grant the independent library permission:
+
+```text
+oxide.grant group default tattoosignartist.library.use
+```
+
+Ensure `EnableTattooLibrary` is true. This does not grant custom image imports. Library access is explicit even for Rust administrators; moderation permission independently authorizes inspection and management of other players' saved libraries. Import bans and library quarantine restrict personal restoration. No new permissions are automatically granted on upgrade.
 
 ### Server owner setup
 
@@ -243,6 +278,14 @@ See [PERMISSIONS.md](PERMISSIONS.md).
 | Command | Description |
 | --- | --- |
 | `/tsil gui` | Open the visual tattoo editor. |
+| `/tsil library` | Open your personal tattoo library. |
+| `/tsil library save <name>` | Save current tattoos as a named design or new version. |
+| `/tsil library list` | List your saved designs and versions. |
+| `/tsil library wear <design-id> <version>` | Wear a saved version. |
+| `/tsil library checkpoint` | Save the current appearance as the recovery snapshot. |
+| `/tsil library restore` | Restore the recovery snapshot. |
+| `/tsil library undo` | Restore the previous appearance after a library apply. |
+| `/tsil library help` | Show library commands. |
 | `/tattoo` or `/tsil native` | Open your own native editor (separate permission and enabled native mode). |
 | `/tsil native status` | Show native mode/session status. |
 | `/tsil help` | Show available commands. |
@@ -279,6 +322,13 @@ Example:
 | --- | --- |
 | `/tsil admin help` | Show moderation commands. |
 | `/tsil admin gui` | Open the moderation dashboard. |
+| `/tsil admin library <player>` | Open a player's library moderation GUI. |
+| `/tsil admin library <player> list` | List stored designs and snapshot availability. |
+| `/tsil admin library <player> lock` | Quarantine all personal saves. |
+| `/tsil admin library <player> release` | Approve all retained personal saves, including recovery and undo. |
+| `/tsil admin library <player> purge` | Delete all personal designs, recovery and undo, then release the quarantine. |
+| `/tsil admin library <player> delete <design-id> <version>` | Delete a saved version and quarantine the library. |
+| `/tsil admin library <player> deleteall <design-id>` | Delete a design and quarantine the library. |
 | `/tsil admin native <player>` | Open the native editor for an eligible nearby player (enabled native mode). |
 | `/tsil admin edit <player>` | Open the remote visual tattoo editor. |
 | `/tsil admin inspect <player>` | Inspect tattoo and moderation status. |
@@ -352,6 +402,12 @@ oxide/
     └── TattooSignArtist/
         ├── <model-view>.png
         ├── <model-view>.map.gz
+        ├── library/
+        │   └── <SteamID64>/
+        │       ├── designs.bin
+        │       ├── recovery.bin
+        │       ├── undo.bin
+        │       └── review.lock (when quarantined)
         └── moderation/
             ├── bans.txt
             ├── audit.log
@@ -374,6 +430,13 @@ oxide/
 | `MaxModerationBackups` | Archived backups per player (default 5). |
 | `ConfirmModerationActions` | Confirm destructive dashboard actions (default true). |
 | `EnableNative3D` | Separate experimental native editor (default false). |
+| `EnableTattooLibrary` | Enable personal library access (default true). |
+| `LibraryAutoSave` | Capture automatic recovery snapshots (default true). |
+| `LibraryRestoreOnRespawn` | Optional recovery when both tattoo regions are empty (default false). |
+| `MaxLibraryDesigns` | Named designs per player (default 12). |
+| `MaxLibraryVersions` | Versions per design (default 5). |
+| `MaxLibraryMiB` | Named-design storage budget per player (default 32 MiB). |
+| `LibraryPreviewCacheMiB` | Rendered preview cache budget (default 8 MiB; 0 disables caching, maximum 32 MiB and 64 entries). |
 | `PreloadVisualMaps` | Asynchronously preload the eight visual maps (default true). |
 | `PickerButtonsPerFrame` | Global picker-button delivery cap (default 48, range 16–96). |
 
@@ -394,11 +457,15 @@ Individual configuration overrides may change these defaults. Adaptive placement
 - Plugin replies are private; affected players may receive moderation notifications. Server logs or other plugins may still record commands, and applied tattoos are visible to other players.
 - Permission checks, target locks and CRC checks protect against conflicting or stale operations.
 - Public HTTPS downloads are subject to configured limits and best-effort address checks. Enforce independent server network egress restrictions.
-- Keep moderation backups, drafts (which contain source image data), audit logs, player information and server runtime configuration private.
+- Keep personal libraries, recovery and undo snapshots, moderation backups, drafts (which contain source image data), audit logs, player information and server runtime configuration private.
 
 ## Current limitations
 
-- v0.8.3 has maintainer-reported live server testing. This is not independent certification or a load benchmark. The separate native 3D mode remains experimental and disabled by default. Arbitrary custom PNG previews inside that native editor are not implemented.
+- Automatic radiation-specific detection and restoration are not implemented; use a checkpoint and manual restore. Respawn recovery is opt-in and limited to empty head and body regions.
+- GUI metadata reads, moderator writes, recovery/rollback writes, Unity texture decoding and native application remain synchronous. Large individual textures may still cause spikes.
+- Preview cache invalidation tracks plugin mutations, not manual edits to library storage. Abrupt termination can leave ignored staging files.
+
+- v0.9.2 has maintainer-reported live server testing. This is not independent certification or a load benchmark. The separate native 3D mode remains experimental and disabled by default. Arbitrary custom PNG previews inside that native editor are not implemented.
 - The visual editor requires the 16 included model previews and UV maps to be installed in the server's data directory. Model selection is manual.
 - Drag-and-drop support remains experimental. Picker buttons are delivered over multiple server frames, so the placement grid may take a short time to become fully interactive.
 - Layers remain individually editable before Apply, and head/body designs are handled separately. After Apply the native texture is flattened.
