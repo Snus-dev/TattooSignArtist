@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.3 — Native Permission Separation (server-tested)
+- New independent `tattoosignartist.native.use` permission for personal native editing.
+- Added `/tattoo` shortcut; `/tsil native` no longer requires custom-import access.
+- Native permission is explicit even for Rust administrators. Existing custom-import exemption and remote moderation permissions are unchanged.
+- Permission-aware native editor buttons, native-only help, and session permission rechecks.
+- Existing import bans and session conflict checks retained. No automatic permission grants on upgrade.
+- All v0.8.2 rendering, model assets and performance optimizations preserved.
+- Maintainer reports successful live server testing; exact local test source published.
+
 ## 0.8.2 — CUI Optimization
 - Global round-robin picker delivery with configurable per-frame button cap (default 48).
 - Cached full-view picker JSON, incremental control groups and redundant status update suppression.
