@@ -62,7 +62,39 @@ The original native texture resolution and existing model assets are unchanged. 
 
 ## Screenshots
 
-Real in-game screenshots from TattooSignArtist v0.8.2, showing the visual placement workflow, moderation tools and optional native Rust tattoo editor.
+Real in-game screenshots from TattooSignArtist v0.8.2–v0.9.2, showing the personal tattoo library, saved-design inspection, visual placement, moderation and optional native Rust editor.
+
+### Tattoo Library
+
+Save current tattoos as named designs, maintain version history, wear earlier versions and recover saved appearances. The library is available independently of custom image importing.
+
+![Personal Tattoo Library — saved designs, version history and recovery controls](docs/images/tattoo-library.webp)
+
+*Personal library — `/tsil library`*
+
+### Personal design preview
+
+Inspect saved head and body textures on a male or female mannequin from the front, back and either side before wearing a design. Previewing does not change the player's appearance.
+
+![Personal saved-design preview on the mannequin](docs/images/library-design-preview.webp)
+
+*Read-only preview of a saved tattoo version.*
+
+### Library moderation
+
+Authorized staff can review a player's saved designs, delete prohibited versions, quarantine personal recovery and explicitly approve or purge retained saves.
+
+![Library moderation — player designs, version history and quarantine controls](docs/images/library-moderation.webp)
+
+*Library moderation — `/tsil admin library <player>`*
+
+### Saved design inspection
+
+Administrators can inspect a selected player's saved tattoo textures on the mannequin without applying them. The inspection screen identifies the target and selected design version.
+
+![Administrative saved-design inspection on the mannequin](docs/images/library-admin-inspection.webp)
+
+*Read-only administrative inspection — select Preview in the player's library.*
 
 ### Creative Studio
 
