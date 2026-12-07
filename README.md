@@ -39,61 +39,64 @@ Use `/tsil gui` to open Creative Studio. Existing model data remains compatible.
 
 ## Screenshots
 
-Real in-game screenshots of TattooSignArtist's placement workflow, moderation tools and optional native Rust tattoo editor.
+Real in-game screenshots from TattooSignArtist v0.8.2, showing the visual placement workflow, moderation tools and optional native Rust tattoo editor.
 
-<details>
-<summary><strong>Creative Studio — visual tattoo placement</strong></summary>
+### Creative Studio
 
-![Creative Studio editor](docs/images/creative-studio.webp)
+Import custom artwork, place it directly on the body preview and adjust scale, rotation, opacity and position. Manage staged layers and preview the design before applying it.
 
-Place custom artwork on a body preview, adjust its scale, rotation, opacity and position, and manage staged layers before applying.
+![Creative Studio — visual tattoo placement and transform controls](docs/images/creative-studio.webp)
 
-</details>
+*Personal tattoo editor — `/tsil gui`*
 
-<details>
-<summary><strong>Admin Studio — remote visual editing</strong></summary>
+### Admin Studio
 
-![Admin Studio](docs/images/admin-studio.webp)
+Use the same visual placement tools to edit a selected player's tattoos. The target's name and SteamID64 are displayed in the editor.
 
-Moderators can use the visual placement tools on a selected player, with the target identified in the editor.
+![Admin Studio — remote visual tattoo editing](docs/images/admin-studio.webp)
 
-</details>
+*Remote visual editor — `/tsil admin edit <player>`*
 
-<details>
-<summary><strong>Moderation dashboard</strong></summary>
+### Moderation dashboard
 
-![Moderation dashboard](docs/images/moderation-dashboard.webp)
+Search for online and sleeping players, inspect tattoo status, manage import bans, remove tattoos and restore backups from one interface.
 
-Player search, online and sleeping filters, tattoo removal, import bans, backups and remote editing.
+![Moderation dashboard — player search and administrative actions](docs/images/moderation-dashboard.webp)
 
-</details>
+*Moderation dashboard — `/tsil admin gui`*
 
-<details>
-<summary><strong>Native Rust tattoo editor — in-game result</strong></summary>
+### Native 3D — in-game results
 
-![Native tattoo editor showing the applied tattoo](docs/images/native-editor.webp)
+Inspect applied artwork on the actual Rust character using the optional, separate native tattoo editor. Authorized moderators can also open the native editor for eligible nearby players.
 
-Inspect an applied tattoo directly on the in-game character using Rust's separate native editor.
+<table>
+  <tr>
+    <th width="50%">Personal native editor</th>
+    <th width="50%">Administrative native editor</th>
+  </tr>
+  <tr>
+    <td valign="top"><img src="docs/images/native-editor.webp" alt="Applied chest tattoo on the actual Rust character" width="100%"></td>
+    <td valign="top"><img src="docs/images/admin-native-editor.webp" alt="Native Rust tattoo editor opened through moderation" width="100%"></td>
+  </tr>
+  <tr>
+    <td><code>/tsil native</code></td>
+    <td><code>/tsil admin native &lt;player&gt;</code></td>
+  </tr>
+</table>
 
-</details>
+*Native 3D is a separate, experimental mode and is disabled by default.*
 
-<details>
-<summary><strong>Administrative Native 3D mode</strong></summary>
+### Existing native tattoos
 
-![Administrative native editor](docs/images/admin-native-editor.webp)
-
-The optional native mode allows authorized moderators to open Rust's own tattoo editor for an eligible target.
-
-</details>
-
-<details>
-<summary><strong>Existing native tattoos in the visual preview</strong></summary>
-
-<img src="docs/images/native-tattoo-preview.webp" alt="Existing native tattoos displayed on the mannequin" width="258">
-
-Tattoos created using Rust's native tools are also displayed in the visual editor as part of the existing base texture.
-
-</details>
+<table>
+  <tr>
+    <td width="32%" valign="middle"><img src="docs/images/native-tattoo-preview.webp" alt="Existing native tattoos displayed on the visual mannequin" width="258"></td>
+    <td valign="middle">
+      <strong>Existing artwork is preserved</strong>
+      <p>Tattoos created using Rust's own native tools are displayed in the visual editor as part of the existing base texture. New designs can be staged over that base without replacing unrelated tattoos.</p>
+    </td>
+  </tr>
+</table>
 
 ## Performance and CUI optimization (v0.8.1–v0.8.2)
 
