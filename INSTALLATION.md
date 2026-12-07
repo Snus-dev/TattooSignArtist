@@ -42,11 +42,25 @@ Existing compatible v0.5/v0.6 UV data can be retained, or refreshed using the in
 
 Direct image URLs must return supported image bytes over public HTTPS, not HTML. DNS preflight checks are best-effort; enforce network egress restrictions independently. Existing configuration values may override new defaults.
 
-The maintainer reports successful live server testing of v0.8.3 Creative Studio. Test compatibility with your own deployed Rust/Oxide build before broad deployment. Choose custom-import access, native-only access, or both using the independent permissions in [PERMISSIONS.md](PERMISSIONS.md). Existing configs and model data remain compatible. Test native application, target isolation, undo/redo, restart persistence, permissions and RCON before production deployment.
+The maintainer reports successful live server testing of v0.9.2 Tattoo Library. Test compatibility with your own deployed Rust/Oxide build before broad deployment. Choose custom-import access, native-only access, or both using the independent permissions in [PERMISSIONS.md](PERMISSIONS.md). Existing configs and model data remain compatible. Test native application, target isolation, undo/redo, restart persistence, permissions and RCON before production deployment.
 
-## Upgrading to Creative Studio v0.8.3
+## Upgrading to v0.9.2
 
 Replace only the C# plugin if compatible model data is already installed. Existing configuration is migrated; review the new editor, source-memory, layer and backup limits. Keep draft data and moderation history private and include them in server backups. `EnableNative3D` defaults to false; Creative Studio does not need native mode.
+
+## Tattoo Library setup
+
+Back up the full server data directory before replacing the plugin. Existing v0.9.0–v0.9.1 library files remain compatible. Personal library data is stored under `oxide/data/TattooSignArtist/library/<SteamID64>/`, including designs, recovery, undo and moderation quarantine markers. Keep these files private; never copy them into a public repository.
+
+```text
+oxide.grant group default tattoosignartist.library.use
+```
+
+The library is enabled by default but requires its own permission. Open it with `/tsil library`. Staff can inspect and manage saved versions using `/tsil admin library <player>`. Install the model assets for mannequin previews.
+
+Default limits are 12 named designs, five versions each and a 32 MiB named-design storage budget per player. Recovery and undo use separately bounded storage. `LibraryPreviewCacheMiB` defaults to 8 (0 disables caching). `LibraryAutoSave` defaults to true; `LibraryRestoreOnRespawn` defaults to false. Use `/tsil library checkpoint` before radiation exposure and restore manually afterwards. Do not assume automatic radiation recovery is available.
+
+Check permission separation, quarantine, save/restore, restart persistence and simultaneous operations on your own staging server before deployment.
 
 ## Performance configuration
 
@@ -65,6 +79,14 @@ oxide.grant group admin tattoosignartist.admin
 Players can then open their own native editor using `/tattoo` or `/tsil native` without custom image importing. Check individual grants and inherited group permissions as well. Rust administrators may still use custom imports under the existing configurable exemption; personal native editing always requires the explicit native permission, including for Rust administrators. Moderators retain remote editing and moderation through `tattoosignartist.admin`. Grant `tattoosignartist.native.use` separately to any moderators who also need personal native editing.
 
 Existing native users must be granted the new permission explicitly when upgrading; no permissions are automatically migrated. Existing model data remains compatible.
+
+To also offer personal tattoo storage on a native-only server, grant the independent library permission:
+
+```text
+oxide.grant group default tattoosignartist.library.use
+```
+
+Ensure `EnableTattooLibrary` is true. This does not grant custom image imports. Library access is explicit even for Rust administrators; moderation permission independently authorizes inspection and management of other players' saved libraries. Import bans and library quarantine restrict personal restoration. No new permissions are automatically granted on upgrade.
 
 ## Experimental native 3D
 
