@@ -4,7 +4,7 @@
 
 Advanced tattoo importing, visual placement and moderation for Rust dedicated servers running Oxide.
 
-![Version](https://img.shields.io/badge/version-0.8.2-blue)
+![Version](https://img.shields.io/badge/version-0.8.3-blue)
 ![Platform](https://img.shields.io/badge/platform-Rust%20%2F%20Oxide-orange)
 ![Language](https://img.shields.io/badge/language-C%23-blue)
 ![Status](https://img.shields.io/badge/status-server%20tested-brightgreen)
@@ -23,7 +23,7 @@ Thank you to the organisers, creators, players and everyone who supports the cau
 
 TattooSignArtist allows authorized players to import custom images and place them on their characters using an interactive visual body editor. Administrators can use the same editor to manage tattoos on other players, alongside a dedicated moderation dashboard.
 
-## Creative Studio — v0.8.2
+## Creative Studio — v0.8.3
 
 The Creative Studio build has been tested on a live Rust server by the maintainer. This release uses the original standalone mannequin editor; the experimental unified native 3D overlay is not included.
 
@@ -36,6 +36,16 @@ The Creative Studio build has been tested on a live Rust server by the maintaine
 - Profile-independent adaptive placement sampling, retaining lossless native-resolution PNG output.
 
 Use `/tsil gui` to open Creative Studio. Existing model data remains compatible.
+
+## Independent native editor access (v0.8.3)
+
+Servers can now allow players to paint their own tattoos using Rust's native editor without granting custom image imports or Creative Studio access. The moderation system remains independently available to authorized staff.
+
+- `tattoosignartist.use` — custom imports and Creative Studio.
+- `tattoosignartist.native.use` — personal native tattoo editing.
+- `tattoosignartist.admin` — moderation and remote editing.
+
+Use `/tattoo` or `/tsil native` for personal native editing when enabled. See [native-only server setup](#native-only-server-setup) below.
 
 ## Screenshots
 
@@ -120,11 +130,11 @@ The observed maximum CUI time decreased by about 98%. These are separate live te
 
 ## Native 3D mode (experimental)
 
-Introduced in v0.7.0, the separate native mode provides an opt-in handoff to Rust's native tattoo editor, which renders the actual in-game character on the artist's client. Enable `EnableNative3D` in the plugin configuration and reload. Use `/tsil native` for your own character, or `/tsil admin native <player>` for a nearby target (within 2.5 metres). A **Native 3D** button is also available in both plugin editors when enabled.
+Introduced in v0.7.0, the separate native mode provides an opt-in handoff to Rust's native tattoo editor, which renders the actual in-game character on the artist's client. Enable `EnableNative3D` in the plugin configuration and reload. Use `/tattoo` or `/tsil native` for your own character with `tattoosignartist.native.use`, or `/tsil admin native <player>` for a nearby target (within 2.5 metres) with moderation permission. The **Native 3D** button is shown in the relevant editor when enabled and authorized.
 
 The native editor and the existing custom PNG placement editor are **separate modes**. Apply the custom image in TattooSignArtist first, then open Native 3D to inspect the committed result or use Rust's native painting tools. Finish or discard the native session before reopening the custom editor. Pending custom previews and undo history are not transferred. Native 3D itself does not need the mesh-derived PNG/map files; the existing visual placement mode still needs them.
 
-Native remote sessions require the existing moderation permission; previous textures are backed up and session activity is audited. Permission loss or plugin unload requests a native close, which may save native pending edits (not a guaranteed discard). Native launch is disabled by default pending live testing. No Rust auth-level elevation is used.
+Native remote sessions require the existing moderation permission; previous textures are backed up and session activity is audited. Permission loss or plugin unload requests a native close, which may save native pending edits (not a guaranteed discard). Native launch remains opt-in and disabled by default. No Rust auth-level elevation is used.
 
 ## Features
 
@@ -178,7 +188,20 @@ See [INSTALLATION.md](INSTALLATION.md) for further details.
 | Permission | Description |
 | --- | --- |
 | `tattoosignartist.use` | Import and edit your own tattoos, including for ordinary players. |
+| `tattoosignartist.native.use` | Open your own native Rust tattoo editor (requires enabled native mode). |
 | `tattoosignartist.admin` | Moderation dashboard, remote editing, backups/restoration, import bans, shared UV region changes and global diagnostics/cache management. |
+
+### Native-only server setup
+
+For native-only player access, set `"EnableNative3D": true` in `oxide/config/TattooSignArtist.json`, reload the plugin, and run:
+
+```text
+oxide.revoke group default tattoosignartist.use
+oxide.grant group default tattoosignartist.native.use
+oxide.grant group admin tattoosignartist.admin
+```
+
+Players can then open their own native editor using `/tattoo` or `/tsil native` without custom image importing. Check individual grants and inherited group permissions as well. Rust administrators may still use custom imports under the existing configurable exemption; personal native editing always requires the explicit native permission, including for Rust administrators. Moderators retain remote editing and moderation through `tattoosignartist.admin`. Grant `tattoosignartist.native.use` separately to any moderators who also need personal native editing.
 
 ### Server owner setup
 
@@ -194,6 +217,7 @@ To grant access individually:
 
 ```text
 oxide.grant user <SteamID64> tattoosignartist.use
+oxide.grant user <SteamID64> tattoosignartist.native.use
 oxide.grant user <SteamID64> tattoosignartist.admin
 ```
 
@@ -201,6 +225,7 @@ To revoke or inspect permissions:
 
 ```text
 oxide.revoke user <SteamID64> tattoosignartist.use
+oxide.revoke user <SteamID64> tattoosignartist.native.use
 oxide.revoke user <SteamID64> tattoosignartist.admin
 oxide.show user <SteamID64>
 oxide.show group admin
@@ -218,6 +243,8 @@ See [PERMISSIONS.md](PERMISSIONS.md).
 | Command | Description |
 | --- | --- |
 | `/tsil gui` | Open the visual tattoo editor. |
+| `/tattoo` or `/tsil native` | Open your own native editor (separate permission and enabled native mode). |
+| `/tsil native status` | Show native mode/session status. |
 | `/tsil help` | Show available commands. |
 | `/tsil head <url>` | Import a full head tattoo. |
 | `/tsil body <url>` | Import a full body tattoo. |
@@ -252,6 +279,7 @@ Example:
 | --- | --- |
 | `/tsil admin help` | Show moderation commands. |
 | `/tsil admin gui` | Open the moderation dashboard. |
+| `/tsil admin native <player>` | Open the native editor for an eligible nearby player (enabled native mode). |
 | `/tsil admin edit <player>` | Open the remote visual tattoo editor. |
 | `/tsil admin inspect <player>` | Inspect tattoo and moderation status. |
 | `/tsil admin clear <player> head` | Clear head tattoos. |
@@ -370,13 +398,13 @@ Individual configuration overrides may change these defaults. Adaptive placement
 
 ## Current limitations
 
-- v0.8.2 has maintainer-reported live server testing. This is not independent certification or a load benchmark. The separate native 3D mode remains experimental and disabled by default. Arbitrary custom PNG previews inside that native editor are not implemented.
+- v0.8.3 has maintainer-reported live server testing. This is not independent certification or a load benchmark. The separate native 3D mode remains experimental and disabled by default. Arbitrary custom PNG previews inside that native editor are not implemented.
 - The visual editor requires the 16 included model previews and UV maps to be installed in the server's data directory. Model selection is manual.
 - Drag-and-drop support remains experimental. Picker buttons are delivered over multiple server frames, so the placement grid may take a short time to become fully interactive.
 - Layers remain individually editable before Apply, and head/body designs are handled separately. After Apply the native texture is flattened.
 - Original 320 × 512 projection maps are retained; zoom improves placement rather than increasing actual map detail.
 - Drafts are saved explicitly, not automatically, and are refused when base CRCs have changed.
-- Import bans and temporary editor locks affect TattooSignArtist only, not the native Rust tattoo editor or other plugins.
+- Import bans and temporary editor locks affect TattooSignArtist custom importing and plugin-launched personal native sessions, not independently opened Rust native sessions or other plugins.
 - No open-source license has been selected.
 
 ## Documentation
