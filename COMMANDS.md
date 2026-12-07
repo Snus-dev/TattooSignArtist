@@ -18,12 +18,22 @@
 /tsil benchmark
 /tsil cache
 /tsil cache clear
+/tsil cache warm
 /tsil region list
 /tsil region set <name> <head|body> <front|back> <x> <y> <width> <height>
 /tsil region remove <name>
 ```
 
-Personal access requires the use permission or the configured Rust admin exemption (see permissions). `debug`, `perf`, `cache`, `cache clear` and `region set/remove` additionally require the admin permission; personal `benchmark` and `region list` remain available to authorized users. F1 alternative: `tattoosignartist.import <arguments>`.
+Personal access requires the use permission or the configured Rust admin exemption (see permissions). `debug`, `perf`, `cache`, `cache clear`, `cache warm` and `region set/remove` additionally require the admin permission; personal `benchmark` and `region list` remain available to authorized users. F1 alternative: `tattoosignartist.import <arguments>`.
+
+## Performance diagnostics (v0.8.2)
+
+- `/tsil perf` — report cache, render, map loading, preview capture, CUI serialization/publication and picker queue statistics.
+- `/tsil cache` — display performance/cache statistics.
+- `/tsil cache clear` — clear shared map cache and queued preloads; open editors retain referenced maps.
+- `/tsil cache warm` — asynchronously queue all eight visual maps for preloading.
+
+These commands require the existing personal-access and moderation gates. Cache loading is subject to the configured memory budget. Cumulative statistics reset on plugin reload.
 
 ## Creative Studio
 
