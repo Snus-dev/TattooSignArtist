@@ -4,7 +4,7 @@
 
 Advanced tattoo importing, visual placement and moderation for Rust dedicated servers running Oxide.
 
-![Version](https://img.shields.io/badge/version-0.8.0-blue)
+![Version](https://img.shields.io/badge/version-0.8.2-blue)
 ![Platform](https://img.shields.io/badge/platform-Rust%20%2F%20Oxide-orange)
 ![Language](https://img.shields.io/badge/language-C%23-blue)
 ![Status](https://img.shields.io/badge/status-server%20tested-brightgreen)
@@ -23,7 +23,7 @@ Thank you to the organisers, creators, players and everyone who supports the cau
 
 TattooSignArtist allows authorized players to import custom images and place them on their characters using an interactive visual body editor. Administrators can use the same editor to manage tattoos on other players, alongside a dedicated moderation dashboard.
 
-## Creative Studio — v0.8.0
+## Creative Studio — v0.8.2
 
 The Creative Studio build has been tested on a live Rust server by the maintainer. This release uses the original standalone mannequin editor; the experimental unified native 3D overlay is not included.
 
@@ -36,6 +36,26 @@ The Creative Studio build has been tested on a live Rust server by the maintaine
 - Profile-independent adaptive placement sampling, retaining lossless native-resolution PNG output.
 
 Use `/tsil gui` to open Creative Studio. Existing model data remains compatible.
+
+## Performance and CUI optimization (v0.8.1–v0.8.2)
+
+- Automatic asynchronous preloading of all eight visual maps, with bounded shared caching and on-demand loading.
+- Background UV decompression, validation and spatial indexing; base preview compositing and encoding run on workers.
+- Incremental CUI control groups and cached full-view picker JSON.
+- Global round-robin picker queue, limited to 48 buttons per server frame by default, with stale-view delivery and command guards.
+- Separate diagnostics for map loading, preview capture, CUI serialization, publication and picker batching.
+- Existing UV geometry, adaptive sampling, native PNG dimensions and export quality are unchanged.
+
+Maintainer-reported server measurements:
+
+| Maximum measured operation | v0.8.1 | v0.8.2 |
+| --- | ---: | ---: |
+| CUI serialization and publication | 117.7 ms | 2.3 ms |
+| View completion | 55.3 ms | 22.5 ms |
+| Base preview capture | 18.2 ms | 11.3 ms |
+| Map publication | 6.9 ms | 2.5 ms |
+
+The observed maximum CUI time decreased by about 98%. These are separate live test sessions, not controlled or concurrent-user benchmarks. All eight maps loaded successfully in the v0.8.2 test (39.4 MiB of the 64 MiB Balanced cache). See [Commands](COMMANDS.md) for cache management and diagnostics.
 
 ## Native 3D mode (experimental)
 
@@ -197,6 +217,7 @@ These shared-management commands require admin permission as well as personal ac
 /tsil perf
 /tsil cache
 /tsil cache clear
+/tsil cache warm
 /tsil debug
 /tsil region set <name> <head|body> <front|back> <x> <y> <width> <height>
 /tsil region remove <name>
@@ -264,6 +285,8 @@ oxide/
 | `MaxModerationBackups` | Archived backups per player (default 5). |
 | `ConfirmModerationActions` | Confirm destructive dashboard actions (default true). |
 | `EnableNative3D` | Separate experimental native editor (default false). |
+| `PreloadVisualMaps` | Asynchronously preload the eight visual maps (default true). |
+| `PickerButtonsPerFrame` | Global picker-button delivery cap (default 48, range 16–96). |
 
 ### Performance profiles
 
@@ -286,9 +309,9 @@ Individual configuration overrides may change these defaults. Adaptive placement
 
 ## Current limitations
 
-- v0.8.0 has maintainer-reported live server testing. This is not independent certification or a load benchmark. The separate native 3D mode remains experimental and disabled by default. Arbitrary custom PNG previews inside that native editor are not implemented.
+- v0.8.2 has maintainer-reported live server testing. This is not independent certification or a load benchmark. The separate native 3D mode remains experimental and disabled by default. Arbitrary custom PNG previews inside that native editor are not implemented.
 - The visual editor requires the 16 included model previews and UV maps to be installed in the server's data directory. Model selection is manual.
-- Drag-and-drop support remains experimental.
+- Drag-and-drop support remains experimental. Picker buttons are delivered over multiple server frames, so the placement grid may take a short time to become fully interactive.
 - Layers remain individually editable before Apply, and head/body designs are handled separately. After Apply the native texture is flattened.
 - Original 320 × 512 projection maps are retained; zoom improves placement rather than increasing actual map detail.
 - Drafts are saved explicitly, not automatically, and are refused when base CRCs have changed.
