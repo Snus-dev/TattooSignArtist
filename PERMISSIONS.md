@@ -4,7 +4,8 @@
 | --- | --- |
 | `tattoosignartist.use` | Personal tattoo importing and visual editor for ordinary players and administrators |
 | `tattoosignartist.native.use` | Personal native editor through `/tattoo` or `/tsil native` (requires enabled native mode) |
-| `tattoosignartist.admin` | Moderation, remote editing, shared UV region changes, global performance diagnostics and cache management |
+| `tattoosignartist.library.use` | Personal saved designs, mannequin previews and recovery (requires enabled library mode) |
+| `tattoosignartist.admin` | Library inspection and management, moderation, remote editing, shared UV region changes, global performance diagnostics and cache management |
 
 Since 0.6.4, personal imports no longer require Rust admin status. Import bans and remote editing locks still apply. The user must be connected; tattoo modification additionally requires a ready player entity.
 
@@ -15,7 +16,7 @@ Since 0.6.4, personal imports no longer require Rust admin status. Import bans a
 - Moderation always requires the separate admin permission in-game, regardless of Rust auth level. Server console/RCON can use moderation commands.
 - The admin permission alone does not grant personal use when neither the use permission nor the Rust admin exemption applies.
 
-- The Rust administrator exemption applies only to custom imports, not personal native editing.
+- The Rust administrator exemption applies only to custom imports, not personal native editing or personal library access.
 
 ## Grant access
 
@@ -25,6 +26,7 @@ oxide.grant group admin tattoosignartist.use
 oxide.grant group admin tattoosignartist.admin
 oxide.grant user <SteamID64> tattoosignartist.use
 oxide.grant user <SteamID64> tattoosignartist.native.use
+oxide.grant user <SteamID64> tattoosignartist.library.use
 oxide.grant user <SteamID64> tattoosignartist.admin
 oxide.revoke user <SteamID64> tattoosignartist.admin
 oxide.show user <SteamID64>
@@ -53,6 +55,18 @@ oxide.grant group admin tattoosignartist.admin
 Players can then open their own native editor using `/tattoo` or `/tsil native` without custom image importing. Check individual grants and inherited group permissions as well. Rust administrators may still use custom imports under the existing configurable exemption; personal native editing always requires the explicit native permission, including for Rust administrators. Moderators retain remote editing and moderation through `tattoosignartist.admin`. Grant `tattoosignartist.native.use` separately to any moderators who also need personal native editing.
 
 Existing users must be granted the new native permission explicitly; no automatic grants or migration are performed.
+
+## Tattoo Library (v0.9.2)
+
+To also offer personal tattoo storage on a native-only server, grant the independent library permission:
+
+```text
+oxide.grant group default tattoosignartist.library.use
+```
+
+Ensure `EnableTattooLibrary` is true. This does not grant custom image imports. Library access is explicit even for Rust administrators; moderation permission independently authorizes inspection and management of other players' saved libraries. Import bans and library quarantine restrict personal restoration. No new permissions are automatically granted on upgrade.
+
+Personal library permission never grants access to another player's saved designs. Moderator inspection is read-only; management actions use the separate admin gate. Persistent quarantine covers retained named designs, recovery and undo. A release approves all retained saves, and purge deletes them. Existing independently launched Rust native sessions remain outside the plugin's permission enforcement.
 
 ## Native 3D (introduced in 0.7.0)
 
