@@ -42,11 +42,15 @@ Existing compatible v0.5/v0.6 UV data can be retained, or refreshed using the in
 
 Direct image URLs must return supported image bytes over public HTTPS, not HTML. DNS preflight checks are best-effort; enforce network egress restrictions independently. Existing configuration values may override new defaults.
 
-The maintainer reports successful live server testing of v0.8.0 Creative Studio. Test compatibility with your own deployed Rust/Oxide build before broad deployment. To enable ordinary player access, grant the use permission to the default group. Existing configs and model data remain compatible. Test native application, target isolation, undo/redo, restart persistence, permissions and RCON before production deployment.
+The maintainer reports successful live server testing of v0.8.2 Creative Studio. Test compatibility with your own deployed Rust/Oxide build before broad deployment. To enable ordinary player access, grant the use permission to the default group. Existing configs and model data remain compatible. Test native application, target isolation, undo/redo, restart persistence, permissions and RCON before production deployment.
 
-## Upgrading to Creative Studio v0.8.0
+## Upgrading to Creative Studio v0.8.2
 
 Replace only the C# plugin if compatible model data is already installed. Existing configuration is migrated; review the new editor, source-memory, layer and backup limits. Keep draft data and moderation history private and include them in server backups. `EnableNative3D` defaults to false; Creative Studio does not need native mode.
+
+## Performance configuration
+
+`PreloadVisualMaps` defaults to `true`; the eight visual maps are processed asynchronously and retained subject to the configured cache budget. `PickerButtonsPerFrame` defaults to `48` (allowed range 16–96), limiting picker delivery per server frame. Keep the default Balanced profile initially. Use `/tsil perf` as a moderator to inspect loading failures, cache usage, CUI times and pending editor work. `/tsil cache warm` queues all eight views. `/tsil cache clear` clears the shared cache; open editors retain their references. Test cold and warm editor opening on a staging server. Existing model files are unchanged.
 
 ## Experimental native 3D
 
