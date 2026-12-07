@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.9.2 — Library Performance (server-tested)
+- Background preparation of personal named-design operations and snapshot reads, with main-thread permission, moderation and tattoo-state checks before publishing.
+- Bounded rendered PNG cache, split texture decoding and library timing diagnostics.
+- Personal mannequin previews and administrative inspection of recovery and undo snapshots.
+- Explicit `/tsil library checkpoint` for manual recovery, including before radiation exposure; no automatic radiation detection.
+- Same library storage format and all original model assets retained.
+- Maintainer reports successful functionality testing. Observed library operation maximum decreased from 31.4 ms to 20.5 ms and decode maximum from 26.4 ms to 22.5 ms in separate test sessions. Concurrent stress and moderation race testing not independently verified.
+- Exact approved test source published.
+
+## 0.9.1 — Library Inspection
+- Read-only moderator mannequin inspection of saved versions, including offline libraries by SteamID64.
+- Eight male/female views with background preview processing and cleanup.
+- Maintainer confirmed functionality and saved design persistence across restart.
+
+## 0.9.0 — Tattoo Library
+- Independent `tattoosignartist.library.use` permission and personal library GUI.
+- Persistent named designs, version history, Wear, delete, recovery, undo and deduplicated native textures.
+- Optional respawn recovery and automatic snapshots of plugin-managed changes.
+- Library moderation GUI, inspection of metadata, deletion, purge, persistent quarantine and explicit release.
+- Configurable storage limits and diagnostics.
+
 ## 0.8.3 — Native Permission Separation (server-tested)
 - New independent `tattoosignartist.native.use` permission for personal native editing.
 - Added `/tattoo` shortcut; `/tsil native` no longer requires custom-import access.
