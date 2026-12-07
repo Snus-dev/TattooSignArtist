@@ -15,11 +15,12 @@ using UnityEngine.Networking;
 
 namespace Oxide.Plugins
 {
-    [Info("TattooSignArtist", "Snus", "0.8.2")]
+    [Info("TattooSignArtist", "Snus", "0.8.3")]
     [Description("Native Rust tattoo importer with indexed visual placement, incremental CUI, worker PNG encoding and undo/redo.")]
     public class TattooSignArtist : RustPlugin
     {
         private const string Perm = "tattoosignartist.use";
+        private const string NativePerm = "tattoosignartist.native.use";
         private const string AdminPerm = "tattoosignartist.admin";
         private const ulong HeadPart = 64UL, BodyPart = 65UL;
         private static readonly byte[] Empty = new byte[0];
@@ -154,6 +155,7 @@ namespace Oxide.Plugins
             settings.PickerButtonsPerFrame = Math.Max(16,Math.Min(96,settings.PickerButtonsPerFrame));
             ConfigurePerformance();
             permission.RegisterPermission(Perm, this);
+            permission.RegisterPermission(NativePerm, this);
             permission.RegisterPermission(AdminPerm, this);
             InitModeration();
             if (valid) Config.WriteObject(settings, true);
@@ -261,11 +263,26 @@ namespace Oxide.Plugins
                     || (p.IsAdmin&&!settings.RequirePermissionForAdmins));
         }
 
+        // Native self-editing is independent of custom imports and moderator permissions.
+        // Existing plugin import bans still cover personal sessions opened through this plugin.
+        private bool NativePermission(BasePlayer p)
+        {
+            return !stopping&&p!=null&&p.IsConnected&&!ImportBanned(p.userID)
+                &&permission.UserHasPermission(p.UserIDString,NativePerm);
+        }
+
         private void StartNativeEditor(BasePlayer actor,BasePlayer target,bool remote,Editor source=null)
         {
             if(actor==null||!actor.IsConnected||stopping)return;
             if(!settings.EnableNative3D){SendReply(actor,"Experimental Native 3D mode is disabled in the server configuration.");return;}
-            if(remote?!CanModerate(actor):!PersonalPermission(actor))return;
+            if(remote)
+            {
+                if(!CanModerate(actor)){SendReply(actor,"Tattoo moderation requires "+AdminPerm+".");return;}
+            }
+            else if(!NativePermission(actor))
+            {
+                SendReply(actor,ImportBanned(actor.userID)?"TattooSignArtist: personal native sessions are restricted.":"Native tattoo editing requires "+NativePerm+".");return;
+            }
             if(!remote&&target!=actor)return;
             if(!TargetReady(target)||actor.IsDead()||actor.IsWounded()||actor.HasTattooArtist()||NativeBusy(actor.userID))
             {SendReply(actor,"Native 3D unavailable: both players must be alive and outside other tattoo sessions.");return;}
@@ -353,10 +370,10 @@ namespace Oxide.Plugins
                             SendReply(session.Target,"Your tattoos were modified by a server moderator.");
                     }
                     if(session.Actor!=null&&session.Actor.IsConnected)
-                        SendReply(session.Actor,"Native session ended. Reopen /tsil gui or /tsil admin edit <player> for custom image placement.");
+                        SendReply(session.Actor,session.Remote?"Native session ended. Use /tsil admin gui to reopen moderation.":"Native session ended. Use /tattoo or /tsil native to open your native editor again.");
                     continue;
                 }
-                bool permitted=session.Remote?CanModerate(session.Actor):PersonalPermission(session.Actor);
+                bool permitted=session.Remote?CanModerate(session.Actor):NativePermission(session.Actor);
                 if(!permitted||!settings.EnableNative3D)RequestNativeClose(session);
             }
         }
@@ -863,6 +880,14 @@ namespace Oxide.Plugins
         [ChatCommand("tsil")]
         private void ChatImport(BasePlayer p, string cmd, string[] args) { Handle(p, args); }
 
+        [ChatCommand("tattoo")]
+        private void ChatNative(BasePlayer p,string cmd,string[] args)
+        {
+            if(p==null||!p.IsConnected||stopping)return;
+            if(args!=null&&args.Length!=0){SendReply(p,"Usage: /tattoo (own native editor)");return;}
+            StartNativeEditor(p,p,false);
+        }
+
         [ConsoleCommand("tattoosignartist.import")]
         private void ConsoleImport(ConsoleSystem.Arg arg)
         {
@@ -878,7 +903,20 @@ namespace Oxide.Plugins
         {
             if (args != null && args.Length > 0 && args[0].Equals("admin", StringComparison.OrdinalIgnoreCase))
             { var adminArgs = new string[args.Length-1]; Array.Copy(args,1,adminArgs,0,adminArgs.Length); HandleAdmin(p, adminArgs); return; }
-            if(p!=null&&args!=null&&args.Length==2&&args[0].Equals("native",StringComparison.OrdinalIgnoreCase)&&args[1].Equals("status",StringComparison.OrdinalIgnoreCase)){NativeStatus(p);return;}
+            // Route native-only commands before the custom-import permission gate.
+            if(p!=null&&args!=null&&args.Length>0&&args[0].Equals("native",StringComparison.OrdinalIgnoreCase))
+            {
+                if(args.Length==1)StartNativeEditor(p,p,false);
+                else if(args.Length==2&&args[1].Equals("status",StringComparison.OrdinalIgnoreCase))NativeStatus(p);
+                else SendReply(p,"Usage: /tsil native | /tsil native status");
+                return;
+            }
+            if(p!=null&&(args==null||args.Length==0||(args.Length==1&&args[0].Equals("help",StringComparison.OrdinalIgnoreCase)))
+                &&NativePermission(p)&&!PersonalPermission(p))
+            {
+                SendReply(p,"TattooSignArtist 0.8.3: /tattoo or /tsil native opens your own native Rust tattoo editor. /tsil native status shows session status. Native mode is "+(settings.EnableNative3D?"enabled":"disabled")+". Custom image importing requires "+Perm+".");
+                return;
+            }
             if (!Allowed(p))
             {
                 if(p!=null)SendReply(p,NativeBusy(p.userID)?"Finish or discard the active Native 3D session first.":RemoteLocked(p.userID)?"Your tattoo is being edited by a moderator. Personal imports are temporarily locked.":ImportBanned(p.userID)?"TattooSignArtist: personal imports are restricted.":"TattooSignArtist: personal imports require tattoosignartist.use or the configured Rust admin exemption.");
@@ -888,13 +926,12 @@ namespace Oxide.Plugins
             if (mode == "perf" || mode == "cache" || mode == "benchmark") { PerformanceCommand(p,args); return; }
             if (mode == "debug" && !CanModerate(p)) { SendReply(p, "Server diagnostics require "+AdminPerm+"."); return; }
             if (mode == "gui" || mode == "editor") { OpenEditor(p); return; }
-            if (mode == "native" && args.Length==1) { StartNativeEditor(p,p,false); return; }
             if (mode == "region") { ConfigureRegion(p, args); return; }
             if (mode == "help")
             {
                 SendReply(p,
-                    "TattooSignArtist 0.8.2\n" +
-                    "/tsil gui (Creative Studio) | /tsil native | /tsil native status | /tsil region list | /tsil admin help\n" +
+                    "TattooSignArtist 0.8.3\n" +
+                    "/tsil gui (Creative Studio) | /tattoo or /tsil native (separate native permission) | /tsil native status | /tsil region list | /tsil admin help\n" +
                     "/tsil head <image URL> [fit|stretch|crop] [transparent|#RRGGBB]\n" +
                     "/tsil body <image URL> [fit|stretch|crop] [transparent|#RRGGBB]\n" +
                     "/tsil both <head URL> <body URL> [mode] [background]\n" +
@@ -906,7 +943,7 @@ namespace Oxide.Plugins
             }
             if (mode == "status" || mode == "debug")
             {
-                SendReply(p, "v0.8.2; resize=" + settings.ResizeMode + "; background=" + settings.BackgroundColor + "; auto-resize=" + settings.AutoResizeImages + "; active imports: " + jobs.Count + "/" + settings.MaxConcurrentImports + "; yours: " + jobs.ContainsKey(p.userID) + "; head CRC: " + p.tattooHeadCrc + "; body CRC: " + p.tattooBodyCrc);
+                SendReply(p, "v0.8.3; resize=" + settings.ResizeMode + "; background=" + settings.BackgroundColor + "; auto-resize=" + settings.AutoResizeImages + "; active imports: " + jobs.Count + "/" + settings.MaxConcurrentImports + "; yours: " + jobs.ContainsKey(p.userID) + "; head CRC: " + p.tattooHeadCrc + "; body CRC: " + p.tattooBodyCrc);
                 if (mode == "debug")
                     Puts("Native API: " + typeof(BasePlayer).Assembly.FullName + "; player=" + p.UserIDString + "; head CRC=" + p.tattooHeadCrc + "; body CRC=" + p.tattooBodyCrc + "; tattoo editor=" + p.HasTattooArtist());
                 return;
@@ -2628,7 +2665,8 @@ namespace Oxide.Plugins
                     Label(c,"UV atlas | "+e.Name,.32f,.17f,.36f,.035f,12,TextAnchor.MiddleCenter);
             });
             var layerKeys=new List<string>();foreach(var entry in e.Layers){layerKeys.Add(entry.Name);layerKeys.Add(entry.View);}
-            UpdateControlGroup(p,e,batch,"layers",UiKey(e.Source!=null,ActivePlaced(e),e.Remote,e.ConfirmDeleteDraft,settings.EnableNative3D,UiKey(layerKeys.ToArray())),c=>{
+            bool showNative=settings.EnableNative3D&&(e.Remote?CanModerate(p):NativePermission(p));
+            UpdateControlGroup(p,e,batch,"layers",UiKey(e.Source!=null,ActivePlaced(e),e.Remote,e.ConfirmDeleteDraft,showNative,UiKey(layerKeys.ToArray())),c=>{
                 Label(c,"03   DESIGN LAYERS",.705f,.835f,.27f,.04f,15);
                 Label(c,"Existing tattoos are the protected base",.705f,.785f,.27f,.035f,12);
                 Btn(c,e,"KEEP LAYER","layerkeep",.705f,.73f,.16f,.043f,ActivePlaced(e));
@@ -2647,7 +2685,7 @@ namespace Oxide.Plugins
                     Btn(c,e,"RESUME","draft load",.795f,.205f,.085f,.043f);
                     Btn(c,e,e.ConfirmDeleteDraft?"CONFIRM":"DEL DRAFT","draft delete",.885f,.205f,.09f,.043f);
                 }
-                if(settings.EnableNative3D)Btn(c,e,"NATIVE 3D (SEPARATE)","native",.705f,.15f,.27f,.042f);
+                if(showNative)Btn(c,e,"NATIVE 3D (SEPARATE)","native",.705f,.15f,.27f,.042f);
             });
             UpdateControlGroup(p,e,batch,"actions",UiKey(e.HasUndo,e.Redo.Count>0,e.ApplyQueued,e.Busy,e.HasStage),c=>{
                 Btn(c,e,"PREVIEW","preview",.025f,.105f,.125f,.05f);
