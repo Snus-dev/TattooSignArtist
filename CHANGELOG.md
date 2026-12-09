@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.5 — UI Polish (server-tested)
+- Refined warm charcoal and orange-red theme across Creative Studio, Admin Studio, moderation, personal and administrative libraries, and design inspection.
+- Full HD-first layout, consistent window margins, corrected transform control spacing, aligned preview panels, neutral inputs and opaque backdrop.
+- Recoloured only non-projectable flat mannequin background pixels in memory; original 16 model assets and native output are unchanged.
+- Cached background-encoded empty mannequin previews; hide unnecessary single-page pagination.
+- Preserved the v0.9.3 scheduler, library format, permissions and rendering engine. Updated the debug version label.
+- Maintainer confirmed functionality and supplied live screenshots of all seven interfaces. Other resolution checks are geometric, not live compatibility certification. High-population optimizations are not included.
+- Exact approved test source published.
+
+## 0.9.4 — CUI Redesign (local development build)
+- Introduced the new charcoal/orange-red palette, grouped card surfaces and reorganized editor actions.
+- Superseded by the polished v0.9.5 release.
+
 ## 0.9.3 — Idle Performance & Memory Optimization (server-tested)
 - Replaced ten permanent recurring timers with demand-driven work pumps, retaining active intervals and safety checks.
 - Reused polling buffers, released references after callbacks, pruned expired cooldown entries and added timer cleanup and throttled error reporting.
