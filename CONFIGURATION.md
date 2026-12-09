@@ -53,6 +53,14 @@ oxide/
 | `LibraryPreviewCacheMiB` | Rendered preview cache budget (default 8 MiB; 0 disables caching, maximum 32 MiB and 64 entries). |
 | `PreloadVisualMaps` | Asynchronously preload the eight visual maps (default true). |
 | `PickerButtonsPerFrame` | Global picker-button delivery cap (default 48, range 16–96). |
+| `MaxNativeSessions` | Default 24. Maximum plugin-managed native sessions (1–128). |
+| `MaxOpenLibraries` | Default 48. Maximum open personal and administrative library interfaces (1–256). |
+| `MaxLibraryPreviews` | Default 4. Maximum simultaneous library inspections (1–16), additionally bounded by MaxOpenEditors. |
+| `MaxPendingLibraryOperations` | Default 32. Total queued and active personal library operations (1–128). |
+| `LibraryQueueTimeoutSeconds` | Default 60. Timeout for waiting library requests (10–180 seconds). |
+| `MainThreadPumpBudgetMs` | Default 4. Soft per-frame budget for six heavy scheduled pumps (1–20 ms); not a hard deadline. |
+| `SessionReservationMiB` | Default 1024. Estimated session admission budget (128–4096 MiB); not a hard RAM limit. |
+| `EnableManagedPreviewPng` | Default true. Background managed decoding of supported preview PNGs; disable for Unity comparison. |
 
 ### Performance profiles
 
@@ -67,6 +75,10 @@ Individual configuration overrides may change these defaults. Adaptive placement
 ### Profile overrides
 
 `PreviewDebounceMs`, `MaxRenderWorkers`, `ModelCacheMiB` and `UndoHistory` can override the selected profile; zero selects its default. Existing download limits remain independent of the profile. See [Performance](PERFORMANCE.md) for measured results and diagnostic guidance.
+
+### Capacity and decoding notes
+
+Session limits apply to plugin-managed sessions, including moderators. Independently opened Rust native sessions are outside the plugin's limits. Library operation FIFO governs admission/start order, not necessarily completion order. Worker availability and session reservation may impose lower effective capacity than the configured session counts. The reservation includes an allowance for workers even when idle; actual allocations and shared caches are separate. The soft pump budget is not a server-wide frame-time guarantee. Managed preview decoding does not change native export resolution; Unity remains available as a fallback. Cold previews may require additional polling intervals.
 
 ## Runtime data safety
 
