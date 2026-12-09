@@ -4,7 +4,7 @@
 
 Advanced tattoo importing, visual placement and moderation for Rust dedicated servers running Oxide.
 
-![Version](https://img.shields.io/badge/version-0.9.2-blue)
+![Version](https://img.shields.io/badge/version-0.9.3-blue)
 ![Platform](https://img.shields.io/badge/platform-Rust%20%2F%20Oxide-orange)
 ![Language](https://img.shields.io/badge/language-C%23-blue)
 ![Status](https://img.shields.io/badge/status-server%20tested-brightgreen)
@@ -23,7 +23,7 @@ Thank you to the organisers, creators, players and everyone who supports the cau
 
 TattooSignArtist allows authorized players to import custom images and place them on their characters using an interactive visual body editor. Administrators can use the same editor to manage tattoos on other players, alongside a dedicated moderation dashboard.
 
-## Creative Studio — v0.9.2
+## Creative Studio — v0.9.3
 
 The Creative Studio build has been tested on a live Rust server by the maintainer. This release uses the original standalone mannequin editor; the experimental unified native 3D overlay is not included.
 
@@ -185,6 +185,25 @@ Maintainer-reported live server observations:
 | CUI serialization and publication | 1.2 ms | 1.8 ms |
 
 The v0.9.2 test recorded 10 preview-cache hits and 8 misses, eight loaded maps, and no map-loading failures. These measurements are from separate test sessions, not controlled benchmarks. The maintainer confirmed functionality in v0.9.2 and persistence across restart in v0.9.1. Concurrent-user stress testing and moderation race conditions have not been independently verified.
+
+### Idle performance and memory diagnostics (v0.9.3)
+
+Ten recurring processing and housekeeping timers now start on demand and stop when their associated work drains. Polling collection buffers are reused and cleared after callbacks; expired cooldown entries are pruned. Active processing intervals and existing permission/session checks are retained.
+
+Maintainer-reported live test:
+
+| Measurement | Immediately after active testing | After 274.5 seconds of inactivity |
+| --- | ---: | ---: |
+| Active work pumps | 2/10 | 0/10 |
+| Cumulative pump callbacks | 371 | 373 |
+| Scheduler starts/stops | 61/59 | 61/61 |
+| Scheduler errors | 0 | 0 |
+| Known retained payload estimate | 39.68 MiB | 39.68 MiB |
+| Editor and inspection arrays | 0 MiB | 0 MiB |
+
+Only two housekeeping callbacks were recorded in the interval. At initial startup, all eight models loaded successfully and nine map-pump callbacks completed before all pumps stopped. The known retained payload was 37.75 MiB before opening any editor.
+
+Use `/tsil perf` to inspect work-pump activity, cumulative callbacks, starts/stops, errors and known retained payload. The payload estimate excludes worker-only allocations, object overhead, Unity/native allocations and FileStorage. The managed heap estimate is server-wide, not plugin RAM. These observations support idle efficiency, not a proof of leak-free operation or a concurrent-player capacity benchmark. High-population and long-duration stress testing remain outstanding.
 
 ## Native 3D mode (experimental)
 
@@ -493,11 +512,14 @@ Individual configuration overrides may change these defaults. Adaptive placement
 
 ## Current limitations
 
+- Open library inspection and native sessions continue their safety checks. Editor/library housekeeping may remain active until the next 30-second tick, and cooldown housekeeping until the next 60-second tick after outstanding work or cooldowns expire.
+- The debug/status configuration line retains a cosmetic v0.9.2 version label in the exact tested v0.9.3 source; the plugin metadata reports 0.9.3 correctly.
+
 - Automatic radiation-specific detection and restoration are not implemented; use a checkpoint and manual restore. Respawn recovery is opt-in and limited to empty head and body regions.
 - GUI metadata reads, moderator writes, recovery/rollback writes, Unity texture decoding and native application remain synchronous. Large individual textures may still cause spikes.
 - Preview cache invalidation tracks plugin mutations, not manual edits to library storage. Abrupt termination can leave ignored staging files.
 
-- v0.9.2 has maintainer-reported live server testing. This is not independent certification or a load benchmark. The separate native 3D mode remains experimental and disabled by default. Arbitrary custom PNG previews inside that native editor are not implemented.
+- v0.9.3 has maintainer-reported live server testing. This is not independent certification or a load benchmark. The separate native 3D mode remains experimental and disabled by default. Arbitrary custom PNG previews inside that native editor are not implemented.
 - The visual editor requires the 16 included model previews and UV maps to be installed in the server's data directory. Model selection is manual.
 - Drag-and-drop support remains experimental. Picker buttons are delivered over multiple server frames, so the placement grid may take a short time to become fully interactive.
 - Layers remain individually editable before Apply, and head/body designs are handled separately. After Apply the native texture is flattened.
