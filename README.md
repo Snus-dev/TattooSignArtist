@@ -4,7 +4,7 @@
 
 Custom tattoo importing, visual editing, persistent tattoo libraries and moderation for Rust dedicated servers running Oxide.
 
-![Version](https://img.shields.io/badge/version-0.9.3-blue)
+![Version](https://img.shields.io/badge/version-0.9.5-blue)
 ![Platform](https://img.shields.io/badge/platform-Rust%20%2F%20Oxide-orange)
 ![Language](https://img.shields.io/badge/language-C%23-blue)
 ![Status](https://img.shields.io/badge/status-server%20tested-brightgreen)
@@ -26,6 +26,8 @@ Thank you to the organisers, creators, players and everyone who supports the cau
 TattooSignArtist is modular: servers can enable custom imports, personal native editing and saved tattoo libraries independently, while retaining staff moderation.
 
 ### Creative Studio
+
+The v0.9.5 interface uses a warm charcoal and orange-red theme with consistent panel spacing, action hierarchy and a Full HD-first layout.
 
 - Import public HTTPS PNG/JPEG images with fit, stretch or crop sizing and transparent or custom backgrounds.
 - Place artwork on male and female mannequins using front, back and side views, 100–400% zoom and experimental drag-and-drop.
@@ -147,7 +149,7 @@ For full command syntax, image import options, version management, RCON and cach
 
 ## Screenshots
 
-Real in-game screenshots from TattooSignArtist v0.8.2–v0.9.2, showing the personal tattoo library, saved-design inspection, visual placement, moderation and optional native Rust editor.
+Real in-game screenshots of the personal tattoo library, saved-design inspection, Creative Studio, moderation and optional native Rust editor. Native editor screenshots show Rust's own separate interface.
 
 ### Tattoo Library
 
@@ -242,7 +244,7 @@ Inspect applied artwork on the actual Rust character using the optional, separat
 
 Designed to minimize unnecessary server-thread work through indexed UV projection, asynchronous map preloading, background rendering and library processing, incremental CUI updates and bounded caches.
 
-**v0.9.3** adds demand-driven scheduling: all ten processing and maintenance timers stop when work has drained. Active native sessions and inspections retain their permission checks.
+The demand-driven scheduler introduced in v0.9.3 is retained in v0.9.5: all ten processing and maintenance timers stop when work has drained. Active native sessions and inspections retain their permission checks.
 
 | Measured idle test (v0.9.3) | Result |
 | --- | --- |
@@ -286,6 +288,8 @@ See [CONFIGURATION.md](CONFIGURATION.md) for additional settings, profile overri
 
 ## Security and limitations
 
+- The v0.9.5 GUI uses standard Rust CUI panels; rounded cards, custom icons and native editor styling are not included. Full HD is the primary design target. Other aspect ratios have geometry checks but still require live testing.
+
 - Moderation backups, audit logs, library quarantine and target locks are part of the plugin's protection model. Releasing a quarantined library approves **all retained snapshots**; purging removes named designs, recovery and undo before release.
 - Import bans apply to personal custom imports, plugin-launched personal native sessions and personal libraries. Independently opened Rust native sessions and other plugins are outside TattooSignArtist's enforcement.
 - Public HTTPS imports use configured download limits and best-effort address checks. Enforce independent server network egress restrictions. Keep player data, drafts, backups, libraries, logs and runtime configuration private.
@@ -295,7 +299,7 @@ See [CONFIGURATION.md](CONFIGURATION.md) for additional settings, profile overri
 - Drag placement remains experimental. Picker controls arrive over multiple frames.
 - No open-source license has been selected.
 
-See [PERFORMANCE.md](PERFORMANCE.md) and [CHANGELOG.md](CHANGELOG.md) for technical limitations and version-specific known issues, including the cosmetic v0.9.2 debug label retained in the approved v0.9.3 source.
+See [PERFORMANCE.md](PERFORMANCE.md) and [CHANGELOG.md](CHANGELOG.md) for technical limitations and version-specific known issues, including the remaining high-population testing limitations.
 
 ## Documentation
 
