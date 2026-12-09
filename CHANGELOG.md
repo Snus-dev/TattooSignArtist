@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.9.7 — Main-Thread Latency Optimization (server-tested)
+- Managed background preview PNG decoding for supported non-interlaced 8-bit RGB/RGBA images; Unity fallback and configurable opt-out retained.
+- Staged head/body capture and preview publication; background decoding of mannequin assets and existing tattoo textures during cold rendering.
+- Added capture, decode, publication and per-pump latency histograms.
+- Preserved v0.9.6 admission limits, queue and scheduler; retained v0.9.5 GUI, original model assets, permissions and library format.
+- Maintainer-reported live diagnostics: 26 successful managed decodes, zero fallbacks, maximum charged pump frame 31.5 ms versus 132.3 ms in a separate v0.9.6 session, and 39.34 MiB estimated retained payload.
+- Exact approved test source published. Concurrent-user stress testing, cold render capture coverage and independent pixel-equivalence testing remain outstanding.
+- Known cosmetic issue: `/tsil help` still displays v0.9.5; plugin metadata and debug output correctly report v0.9.7. Direct server/RCON perf command is not implemented.
+
+## 0.9.6 — High Population Optimization (local server-tested build, included in 0.9.7)
+- Added configurable native/library/inspection session limits, bounded FIFO personal-library queue and estimated session reservation.
+- Added fair admission between six heavy scheduled pumps under a soft per-frame budget; original inspection safety checks retained.
+- Added capacity, queue wait and budget diagnostics.
+- Soft scheduling cannot preempt individual operations or cap all server-thread work; no global disk/bandwidth quotas or import queue. High-population capacity remains unverified.
+
 ## 0.9.5 — UI Polish (server-tested)
 - Refined warm charcoal and orange-red theme across Creative Studio, Admin Studio, moderation, personal and administrative libraries, and design inspection.
 - Full HD-first layout, consistent window margins, corrected transform control spacing, aligned preview panels, neutral inputs and opaque backdrop.
