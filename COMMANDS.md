@@ -26,6 +26,22 @@
 
 Personal access requires the use permission or the configured Rust admin exemption (see permissions). `debug`, `perf`, `cache`, `cache clear`, `cache warm` and `region set/remove` additionally require the admin permission; personal `benchmark` and `region list` remain available to authorized users. F1 alternative: `tattoosignartist.import <arguments>`.
 
+### Image import options
+
+| Option | Description |
+| --- | --- |
+| `fit` | Preserve aspect ratio and fit within the texture. |
+| `stretch` | Stretch the image to fill the texture. |
+| `crop` | Fill the texture while preserving aspect ratio, cropping excess content. |
+| `transparent` | Use a transparent background. |
+| `#RRGGBB` | Use a custom hexadecimal background color. |
+
+Example:
+
+```text
+/tsil body <url> fit transparent
+```
+
 ## Performance diagnostics (v0.9.3)
 
 - `/tsil perf` — report cache, render, map loading, preview capture, CUI serialization/publication and picker queue statistics, library timing, cache hits/misses, background I/O activity, work-pump counts, callback/error counts, start/stop counts, uptime and known retained-payload estimates.
