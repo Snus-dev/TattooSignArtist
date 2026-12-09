@@ -15,7 +15,7 @@ using UnityEngine.Networking;
 
 namespace Oxide.Plugins
 {
-    [Info("TattooSignArtist", "Snus", "0.9.2")]
+    [Info("TattooSignArtist", "Snus", "0.9.3")]
     [Description("Native Rust tattoo importer with indexed visual placement, incremental CUI, worker PNG encoding and undo/redo.")]
     public class TattooSignArtist : RustPlugin
     {
@@ -171,20 +171,165 @@ namespace Oxide.Plugins
             permission.RegisterPermission(AdminPerm, this);
             InitModeration();InitLibrary();
             if (valid) Config.WriteObject(settings, true);
-            timer.Every(60f, PruneCooldown);
-            timer.Every(30f, PruneEditors);
-            timer.Every(30f, PruneLibraries);
-            timer.Every(1f, PollNativeSessions);
-            timer.Every(.25f, PollQueuedApplies);
+            InitializeWorkPumps();
             visualMapFolder=Path.Combine(Oxide.Core.Interface.Oxide.DataDirectory,"TattooSignArtist");
             if(settings.PreloadVisualMaps)QueueAllVisualMaps();
-            timer.Every(.10f, PollVisualMaps);
-            timer.Every(.10f, PollBasePreviews);
-            timer.Every(.10f, PollLibraryPreviews);
-            timer.Every(.10f, PollLibraryIo);
-            timer.Every(.02f, PollPickerUi);
         }
 
+
+        // Demand-driven main-thread pumps. All state producers and callbacks run on
+        // the server thread; workers only complete tasks or update atomic counters.
+        // A pump is armed at the transition that creates work, including cache hits.
+        // Each running timer keeps its original cadence and stops once work drains.
+        private sealed class WorkPump
+        {
+            public string Name;
+            public float Interval;
+            public Func<bool> Needed;
+            public Action Poll, Cleanup, Callback;
+            public Oxide.Plugins.Timer Handle;
+            public long Calls, EmptyCalls, Starts, Stops, Ticks, MaxTicks, Failures;
+            public float NextErrorLog;
+        }
+        private WorkPump mapPump,basePump,pickerPump,applyPump,nativePump,libraryPreviewPump,ioPump,editorPrunePump,libraryPrunePump,cooldownPump;
+        private WorkPump[] workPumps;
+        private long pumpStartedAt;
+        private readonly List<Editor> mapScratch=new List<Editor>(),baseScratch=new List<Editor>(),applyScratch=new List<Editor>(),editorPruneScratch=new List<Editor>();
+        private readonly List<NativeSession> nativeScratch=new List<NativeSession>();
+        private readonly List<ModerationUi> modPruneScratch=new List<ModerationUi>();
+        private readonly List<LibraryUi> previewScratch=new List<LibraryUi>(),libraryPruneScratch=new List<LibraryUi>();
+        private readonly List<LibraryIo> ioScratch=new List<LibraryIo>();
+        private readonly List<KeyValuePair<ulong,float>> cooldownScratch=new List<KeyValuePair<ulong,float>>(),libraryCooldownScratch=new List<KeyValuePair<ulong,float>>();
+        private static List<T> Snapshot<T>(List<T> buffer,ICollection<T> values)
+        {
+            buffer.Clear();buffer.AddRange(values);return buffer;
+        }
+        private WorkPump NewPump(string name,float interval,Func<bool> needed,Action poll,Action cleanup=null)
+        {
+            var pump=new WorkPump{Name=name,Interval=interval,Needed=needed,Poll=poll,Cleanup=cleanup};
+            pump.Callback=()=>TickPump(pump);return pump;
+        }
+        private bool NeedMaps()
+        {
+            if(loadingMap!=null||mapQueue.Count!=0)return true;
+            foreach(var e in editors.Values)if(e.PendingViewKey!=null)return true;
+            return false;
+        }
+        private bool NeedBasePreviews()
+        {
+            foreach(var e in editors.Values)if(e.BasePreview!=null||e.BasePreviewWanted)return true;
+            return false;
+        }
+        private bool NeedQueuedApplies()
+        {
+            foreach(var e in editors.Values)if(e.ApplyQueued)return true;
+            return false;
+        }
+        private bool NeedLibraryPreviews()
+        {
+            // Keep the original authorization/stale checks for an OPEN preview,
+            // even after rendering is finished. No polling for ordinary library lists.
+            foreach(var ui in libraryUis.Values)if(ui.Preview!=null)return true;
+            return false;
+        }
+        private void InitializeWorkPumps()
+        {
+            pumpStartedAt=Stopwatch.GetTimestamp();
+            mapPump=NewPump("maps",.10f,NeedMaps,PollVisualMaps,mapScratch.Clear);
+            basePump=NewPump("base",.10f,NeedBasePreviews,PollBasePreviews,baseScratch.Clear);
+            pickerPump=NewPump("picker",.02f,()=>pickerQueue.Count!=0,PollPickerUi);
+            applyPump=NewPump("apply",.25f,NeedQueuedApplies,PollQueuedApplies,applyScratch.Clear);
+            nativePump=NewPump("native",1f,()=>nativeSessions.Count!=0,PollNativeSessions,nativeScratch.Clear);
+            libraryPreviewPump=NewPump("inspect",.10f,NeedLibraryPreviews,PollLibraryPreviews,previewScratch.Clear);
+            ioPump=NewPump("io",.10f,()=>libraryIo.Count!=0,PollLibraryIo,ioScratch.Clear);
+            editorPrunePump=NewPump("editor-prune",30f,()=>editors.Count!=0||moderationUi.Count!=0,PruneEditors,()=>{editorPruneScratch.Clear();modPruneScratch.Clear();});
+            libraryPrunePump=NewPump("library-prune",30f,()=>libraryUis.Count!=0,PruneLibraries,libraryPruneScratch.Clear);
+            cooldownPump=NewPump("cooldown",60f,()=>cooldown.Count!=0||libraryActionCooldown.Count!=0,PruneCooldown,()=>{cooldownScratch.Clear();libraryCooldownScratch.Clear();});
+            workPumps=new[]{mapPump,basePump,pickerPump,applyPump,nativePump,libraryPreviewPump,ioPump,editorPrunePump,libraryPrunePump,cooldownPump};
+        }
+        private void WakePump(WorkPump pump)
+        {
+            if(stopping||pump==null||pump.Handle!=null||!pump.Needed())return;
+            pump.Handle=timer.Every(pump.Interval,pump.Callback);pump.Starts++;
+        }
+        private void StopPump(WorkPump pump)
+        {
+            if(pump==null||pump.Handle==null)return;
+            var handle=pump.Handle;pump.Handle=null;handle.Destroy();pump.Stops++;
+        }
+        private void TickPump(WorkPump pump)
+        {
+            long started=Stopwatch.GetTimestamp();pump.Calls++;
+            try
+            {
+                if(stopping||!pump.Needed()){pump.EmptyCalls++;return;}
+                pump.Poll();
+            }
+            catch(Exception ex)
+            {
+                // Do not let an unexpected callback exception silently strand an armed pump.
+                pump.Failures++;
+                if(Time.realtimeSinceStartup>=pump.NextErrorLog)
+                {
+                    pump.NextErrorLog=Time.realtimeSinceStartup+30f;
+                    PrintWarning("Work pump "+pump.Name+": "+ex.GetBaseException().Message);
+                }
+            }
+            finally
+            {
+                // Clear references even on failure, cancellation or an early break.
+                if(pump.Cleanup!=null)pump.Cleanup();
+                if(stopping||!pump.Needed())StopPump(pump);
+                long ticks=Stopwatch.GetTimestamp()-started;pump.Ticks+=ticks;pump.MaxTicks=Math.Max(pump.MaxTicks,ticks);
+            }
+        }
+        private void StopAllPumps()
+        {
+            if(workPumps==null)return;
+            foreach(var pump in workPumps)StopPump(pump);
+        }
+        private static long AddPayload(HashSet<Array> seen,Array data,int stride)
+        {return data!=null&&seen.Add(data)?(long)data.Length*stride:0;}
+        private void ReportIdlePerformance(BasePlayer p)
+        {
+            long calls=0,empty=0,starts=0,stops=0,ticks=0,max=0,failures=0;int active=0;
+            var detail=new System.Text.StringBuilder();
+            if(workPumps!=null)foreach(var pump in workPumps)
+            {
+                calls+=pump.Calls;empty+=pump.EmptyCalls;starts+=pump.Starts;stops+=pump.Stops;ticks+=pump.Ticks;max=Math.Max(max,pump.MaxTicks);failures+=pump.Failures;
+                if(pump.Handle!=null)active++;
+                if(detail.Length>0)detail.Append(" | ");
+                detail.Append(pump.Name).Append(':').Append(pump.Calls).Append(pump.Handle!=null?"*":"");
+            }
+            SendReply(p,"Work pumps active: "+active+"/10; callbacks: "+calls+"; no-work callbacks: "+empty+"; errors: "+failures+"; starts/stops: "+starts+"/"+stops+"; total/max ms: "+Ms(ticks)+"/"+Ms(max)+"; uptime s: "+((Stopwatch.GetTimestamp()-pumpStartedAt)/(double)Stopwatch.Frequency).ToString("0.0",CultureInfo.InvariantCulture));
+            SendReply(p,"Pump calls (* armed): "+detail);
+            // Estimate known retained managed payloads, not process RSS or a GC heap snapshot.
+            // Count shared arrays/maps only once. Active worker-only references, object
+            // overhead and Unity/FileStorage native allocations are deliberately excluded.
+            var arrays=new HashSet<Array>();var maps=new HashSet<VisualMap>();long cached=CacheBytes(),extraMaps=0,editorBytes=0,inspectBytes=0,ioBytes=0;
+            foreach(var map in modelCache.Values)maps.Add(map);
+            long blanks=AddPayload(arrays,blankHead,4)+AddPayload(arrays,blankBody,4);
+            foreach(var e in editors.Values)
+            {
+                if(e.Visual!=null&&maps.Add(e.Visual))extraMaps+=e.Visual.Bytes;
+                if(e.UiMap!=null&&maps.Add(e.UiMap))extraMaps+=e.UiMap.Bytes;
+                if(e.BasePreview!=null&&e.BasePreview.Map!=null&&maps.Add(e.BasePreview.Map))extraMaps+=e.BasePreview.Map.Bytes;
+                editorBytes+=AddPayload(arrays,e.Source,4)+AddPayload(arrays,e.StagePixels,4)+AddPayload(arrays,e.CachedHead,4)+AddPayload(arrays,e.CachedBody,4)+AddPayload(arrays,e.WorkPixels,4);
+                foreach(var layer in e.Layers){editorBytes+=AddPayload(arrays,layer.Source,4);if(layer.Map!=null&&maps.Add(layer.Map))extraMaps+=layer.Map.Bytes;}
+                foreach(var h in e.Undo)editorBytes+=AddPayload(arrays,h.Data,1);
+                foreach(var h in e.Redo)editorBytes+=AddPayload(arrays,h.Data,1);
+            }
+            foreach(var ui in libraryUis.Values)
+            {
+                var v=ui.Preview;if(v==null)continue;
+                inspectBytes+=AddPayload(arrays,v.Head,4)+AddPayload(arrays,v.Body,4);
+                if(v.Pair!=null)inspectBytes+=AddPayload(arrays,v.Pair.Head,1)+AddPayload(arrays,v.Pair.Body,1);
+            }
+            foreach(var work in libraryIo.Values)if(work.Captured!=null)ioBytes+=AddPayload(arrays,work.Captured.Head,1)+AddPayload(arrays,work.Captured.Body,1);
+            SendReply(p,"Known retained payload estimate (MiB): maps "+MiB(cached)+"; extra editor maps "+MiB(extraMaps)+"; blank textures "+MiB(blanks)+"; editor arrays "+MiB(editorBytes)+"; inspection arrays "+MiB(inspectBytes)+"; queued I/O captures "+MiB(ioBytes)+"; library PNG cache "+MiB(libraryCacheBytes)+"; total "+MiB(cached+extraMaps+blanks+editorBytes+inspectBytes+ioBytes+libraryCacheBytes)+". Excludes worker-only/native allocations and object overhead.");
+            SendReply(p,"Server-wide managed heap estimate (not plugin RAM): "+MiB(GC.GetTotalMemory(false))+" MiB; native sessions: "+nativeSessions.Count+"; moderation screens: "+moderationUi.Count+"; import/library cooldown entries: "+cooldown.Count+"/"+libraryActionCooldown.Count);
+        }
+        private static string MiB(long bytes){return (bytes/1048576.0).ToString("0.00",CultureInfo.InvariantCulture);}
 
         // Moderation: server console or explicit delegated permission. Native player tattoos
         // are modified only through ApplyTattoo, never by directly changing CRC fields.
@@ -338,7 +483,7 @@ namespace Oxide.Plugins
                 CloseEditor(actor);CloseModeration(actor);CloseLibrary(actor);
                 // Register before starting, so nested hooks cannot open a second
                 // plugin session. No auth-level elevation or arbitrary RPCs.
-                nativeSessions[session.ActorId]=session;
+                nativeSessions[session.ActorId]=session;WakePump(nativePump);
                 if(!target.StartTattooSession(actor))
                 {
                     nativeSessions.Remove(session.ActorId);
@@ -371,7 +516,7 @@ namespace Oxide.Plugins
 
         private void PollNativeSessions()
         {
-            foreach(var session in new List<NativeSession>(nativeSessions.Values))
+            foreach(var session in Snapshot(nativeScratch,nativeSessions.Values))
             {
                 if(!NativeActive(session))
                 {
@@ -729,7 +874,7 @@ namespace Oxide.Plugins
                 var players=ModerationPlayers();
                 for(int i=0;i<players.Count;i++)if(players[i].userID==selected){ui.Page=i/10;break;}
             }
-            moderationUi[actor.userID]=ui;DrawModeration(actor,ui);
+            moderationUi[actor.userID]=ui;WakePump(editorPrunePump);DrawModeration(actor,ui);
         }
         private static string ModCmd(ModerationUi ui,string command){return "tsa.moderation "+ui.Token+" "+command;}
         private void ModLabel(CuiElementContainer c,string text,float x,float y,float w,float h,int size=14)
@@ -940,7 +1085,7 @@ namespace Oxide.Plugins
             if(p!=null&&(args==null||args.Length==0||(args.Length==1&&args[0].Equals("help",StringComparison.OrdinalIgnoreCase)))
                 &&(NativePermission(p)||LibraryPermission(p))&&!PersonalPermission(p))
             {
-                SendReply(p,"TattooSignArtist 0.9.2: /tattoo or /tsil native opens your own native Rust tattoo editor. /tsil native status shows session status. Native mode is "+(settings.EnableNative3D?"enabled":"disabled")+". /tsil library opens saved tattoos with "+LibraryPerm+". Custom image importing requires "+Perm+".");
+                SendReply(p,"TattooSignArtist 0.9.3: /tattoo or /tsil native opens your own native Rust tattoo editor. /tsil native status shows session status. Native mode is "+(settings.EnableNative3D?"enabled":"disabled")+". /tsil library opens saved tattoos with "+LibraryPerm+". Custom image importing requires "+Perm+".");
                 return;
             }
             if (!Allowed(p))
@@ -956,7 +1101,7 @@ namespace Oxide.Plugins
             if (mode == "help")
             {
                 SendReply(p,
-                    "TattooSignArtist 0.9.2\n" +
+                    "TattooSignArtist 0.9.3\n" +
                     "/tsil library (saved tattoos) | /tsil gui (Creative Studio) | /tattoo or /tsil native (separate native permission) | /tsil native status | /tsil region list | /tsil admin help\n" +
                     "/tsil head <image URL> [fit|stretch|crop] [transparent|#RRGGBB]\n" +
                     "/tsil body <image URL> [fit|stretch|crop] [transparent|#RRGGBB]\n" +
@@ -1029,7 +1174,7 @@ namespace Oxide.Plugins
             if (!clear && jobs.Count >= settings.MaxConcurrentImports) { SendReply(p, "Server import limit reached. Try again later."); return; }
             float now = Time.realtimeSinceStartup, last;
             if (cooldown.TryGetValue(p.userID, out last) && now - last < settings.CooldownSeconds) { SendReply(p, "Import cooldown is active."); return; }
-            cooldown[p.userID] = now;
+            cooldown[p.userID] = now;WakePump(cooldownPump);
             if (clear) { Apply(p, changeHead ? Empty : null, changeBody ? Empty : null); return; }
 
             var task = new Job { ResizeMode = resizeMode, Background = background };
@@ -2014,7 +2159,7 @@ namespace Oxide.Plugins
             CloseEditor(actor);CloseTargetEditors(target);CloseModeration(actor);CloseLibrary(actor);
             var e=new Editor{Player=actor,Owner=actor.userID,Target=target,TargetId=target.userID,Remote=true,
                 Last=Time.realtimeSinceStartup,Mode=settings.ResizeMode};
-            editors[actor.userID]=e;
+            editors[actor.userID]=e;WakePump(editorPrunePump);
             QueueVisualChange(actor,e,"male","front",true);
         }
         private void OpenEditor(BasePlayer p)
@@ -2026,7 +2171,7 @@ namespace Oxide.Plugins
             if (editors.TryGetValue(p.userID,out e)) { e.Last=Time.realtimeSinceStartup; e.UiOpen=false; DrawEditor(p,e); return; }
             if (editors.Count >= settings.MaxOpenEditors || jobs.ContainsKey(p.userID)) { SendReply(p,"Editor limit reached or import already active."); return; }
             e = new Editor { Player=p, Owner=p.userID, Last=Time.realtimeSinceStartup, Mode=settings.ResizeMode };
-            editors[p.userID]=e; QueueVisualChange(p,e,"male","front",true);
+            editors[p.userID]=e;WakePump(editorPrunePump); QueueVisualChange(p,e,"male","front",true);
         }
         private void ReleasePreview(Editor e)
         {
@@ -2067,8 +2212,8 @@ namespace Oxide.Plugins
         }
         private void PruneEditors()
         {
-            foreach (var mod in new List<ModerationUi>(moderationUi.Values)) if (mod.Player == null || !CanModerate(mod.Player) || !mod.Player.IsConnected || Time.realtimeSinceStartup-mod.Last>600f) { if(mod.Player!=null)CloseModeration(mod.Player); else moderationUi.Remove(mod.Owner); }
-            foreach (var e in new List<Editor>(editors.Values))
+            foreach (var mod in Snapshot(modPruneScratch,moderationUi.Values)) if (mod.Player == null || !CanModerate(mod.Player) || !mod.Player.IsConnected || Time.realtimeSinceStartup-mod.Last>600f) { if(mod.Player!=null)CloseModeration(mod.Player); else moderationUi.Remove(mod.Owner); }
+            foreach (var e in Snapshot(editorPruneScratch,editors.Values))
                 if (!EditorAllowed(e.Player,e) || Time.realtimeSinceStartup-e.Last>settings.EditorIdleMinutes*60f) CloseEditorSession(e);
         }
         private static string F(float n) { return n.ToString("0.####",CultureInfo.InvariantCulture); }
@@ -2154,7 +2299,7 @@ namespace Oxide.Plugins
             if(loadingMap!=null&&loadingMapEpoch==mapEpoch&&loadingMapKey==key)return;
             int index=mapQueue.IndexOf(key);
             if(index>=0){if(!priority||index==0)return;mapQueue.RemoveAt(index);}
-            if(priority)mapQueue.Insert(0,key);else mapQueue.Add(key);
+            if(priority)mapQueue.Insert(0,key);else mapQueue.Add(key);WakePump(mapPump);
         }
         private void QueueAllVisualMaps()
         {foreach(string key in AllMapKeys())RequestVisualMap(key,false);}
@@ -2168,7 +2313,7 @@ namespace Oxide.Plugins
         private void QueueVisualChange(BasePlayer p,Editor e,string gender,string view,bool initial)
         {
             e.PendingViewKey=gender+"-"+view;e.InitialMapWait=initial;e.ViewLoadDeadline=Time.realtimeSinceStartup+30f;
-            e.Message="Loading character view...";RequestVisualMap(e.PendingViewKey,true);
+            e.Message="Loading character view...";RequestVisualMap(e.PendingViewKey,true);WakePump(mapPump);
             if(initial)DrawLoadingEditor(p,e);else UpdateEditorStatus(p,e);
         }
         private void DrawLoadingEditor(BasePlayer p,Editor e)
@@ -2202,7 +2347,7 @@ namespace Oxide.Plugins
             }
             // At most one view completion per poll, so multiple opens do not
             // build all their CUI in the same server frame.
-            foreach(var e in new List<Editor>(editors.Values))
+            foreach(var e in Snapshot(mapScratch,editors.Values))
             {
                 if(e.PendingViewKey==null)continue;
                 var p=e.Player;
@@ -2296,6 +2441,7 @@ namespace Oxide.Plugins
             SendReply(p,"Picker batches/buttons: "+pickerBatches+"/"+pickerButtons+"; template hits/misses: "+pickerHits+"/"+pickerMisses+"; pending editors: "+pickerQueue.Count+"; geometry total/max ms: "+Ms(pickerGeometryTicks)+"/"+Ms(pickerGeometryMax)+"; batch main max ms: "+Ms(pickerBatchMax)+"; cap: "+settings.PickerButtonsPerFrame);
             SendReply(p,"Library main total/max ms: "+Ms(libraryTicks)+"/"+Ms(libraryMax)+"; operations: "+libraryOperations+"; open libraries: "+libraryUis.Count);
             SendReply(p,"Library preview reads/renders: "+libraryPreviewReads+"/"+libraryPreviewRenders+"; decode total/max ms: "+Ms(libraryPreviewDecodeTicks)+"/"+Ms(libraryPreviewDecodeMax)+"; worker total ms: "+Ms(Interlocked.Read(ref libraryPreviewWorkerTicks)));
+            ReportIdlePerformance(p);
             SendReply(p,"Library cached previews: "+libraryPreviewCache.Count+"; bytes: "+libraryCacheBytes+"; hits/misses: "+libraryCacheHits+"/"+libraryCacheMisses+"; I/O pending/completed/cancelled: "+libraryIo.Count+"/"+libraryIoCompleted+"/"+libraryIoCancelled+"; I/O worker total ms: "+Ms(Interlocked.Read(ref libraryIoWorkerTicks))+"; publish max ms: "+Ms(libraryIoPublishMax));
         }
         private static VisualMap ReadVisualMapData(string folder,string key)
@@ -2373,7 +2519,7 @@ namespace Oxide.Plugins
         {
             if(e.Visual==null||e.PreviewCrc!=0||e.FailedBaseRevision==e.VisualRevision){e.BasePreviewWanted=false;return;}
             if(e.Busy||e.RenderJob!=null||e.PendingViewKey!=null||e.PreviewTimer!=null||e.PendingRender||e.HasStage||e.ApplyQueued)return;
-            if(e.BasePreview!=null){e.BasePreviewWanted=true;return;}
+            if(e.BasePreview!=null){e.BasePreviewWanted=true;WakePump(basePump);return;}
             var target=EditTarget(e);if(target==null)return;
             var map=e.Visual;uint headCrc=target.tattooHeadCrc,bodyCrc=target.tattooBodyCrc;
             if(headCrc==0&&bodyCrc==0&&e.Zoom==100)
@@ -2382,7 +2528,7 @@ namespace Oxide.Plugins
                 catch(Exception ex){e.FailedBaseRevision=e.VisualRevision;e.BasePreviewWanted=false;e.Message="Body preview failed: "+ex.Message;}
                 return;
             }
-            if(Volatile.Read(ref workerCount)>=workerLimit){e.BasePreviewWanted=true;return;}
+            if(Volatile.Read(ref workerCount)>=workerLimit){e.BasePreviewWanted=true;WakePump(basePump);return;}
             long started=Stopwatch.GetTimestamp();
             try
             {
@@ -2392,7 +2538,7 @@ namespace Oxide.Plugins
                 var body=headCrc==0&&bodyCrc==0?null:GetCachedExisting(target,e,1);
                 var work=new BasePreviewWork{Cancel=new Job(),Map=map,Head=headCrc,Body=bodyCrc,Revision=e.VisualRevision,
                     Left=CropLeft(e),Top=CropTop(e),Width=CropWidth(e),Height=CropHeight(e)};
-                e.BasePreview=work;e.BasePreviewWanted=false;Interlocked.Increment(ref workerCount);
+                e.BasePreview=work;e.BasePreviewWanted=false;WakePump(basePump);Interlocked.Increment(ref workerCount);
                 try
                 {
                     work.Task=Task.Run(()=>{
@@ -2416,7 +2562,7 @@ namespace Oxide.Plugins
         private void PollBasePreviews()
         {
             if(stopping)return;
-            foreach(var e in new List<Editor>(editors.Values))
+            foreach(var e in Snapshot(baseScratch,editors.Values))
             {
                 if(e.BasePreview==null&&!e.BasePreviewWanted)continue;
                 if(!EditorAllowed(e.Player,e)){CloseEditorSession(e);continue;}
@@ -2493,7 +2639,7 @@ namespace Oxide.Plugins
             long elapsed=Stopwatch.GetTimestamp()-started;pickerGeometryTicks+=elapsed;pickerGeometryMax=Math.Max(pickerGeometryMax,elapsed);
             if(hits.Count==0){e.PickerReady=true;return;}
             e.PickerPending=true;e.PickerReady=false;
-            pickerQueue.Add(new PickerDelivery{Editor=e,Map=e.Visual,Hits=hits,Revision=e.PickerRevision,FullView=e.Zoom==100});
+            pickerQueue.Add(new PickerDelivery{Editor=e,Map=e.Visual,Hits=hits,Revision=e.PickerRevision,FullView=e.Zoom==100});WakePump(pickerPump);
         }
         private string BuildPickerTemplate(List<HitCell> hits,int first,int count)
         {
@@ -2987,7 +3133,7 @@ namespace Oxide.Plugins
             Uri uri; if(!TryUrl(e.Url,out uri)){e.Message="Enter a public HTTPS image URL and press Enter first.";DrawEditor(p,e);return;}
             float last,now=Time.realtimeSinceStartup;
             if(jobs.Count>=settings.MaxConcurrentImports || (cooldown.TryGetValue(p.userID,out last)&&now-last<settings.CooldownSeconds)){e.Message="Import limit or cooldown active.";DrawEditor(p,e);return;}
-            cooldown[p.userID]=now; e.Busy=true;e.Message="Downloading source...";e.LastProgress=0;
+            cooldown[p.userID]=now;WakePump(cooldownPump); e.Busy=true;e.Message="Downloading source...";e.LastProgress=0;
             var j=new Job{Editor=e,ResizeMode=e.Mode,Background=new Color32(0,0,0,0)};jobs[p.userID]=j;
             DrawEditor(p,e);
             try{j.Routine=ServerMgr.Instance.StartCoroutine(Import(p,p.userID,j,null,uri));}catch(Exception ex){jobs.Remove(p.userID);DisposeRequest(j);e.Busy=false;e.Message="Could not start download: "+ex.Message;DrawEditor(p,e);}
@@ -3193,14 +3339,14 @@ namespace Oxide.Plugins
             var target=EditTarget(e);
             if(!e.HasStage||e.RenderJob!=null||e.PendingRender||e.PreviewTimer!=null){e.Message="Render a current preview first.";return;}
             if(target.tattooHeadCrc!=e.BaseHead||target.tattooBodyCrc!=e.BaseBody){Invalidate(e);e.Message="Tattoo changed since preview. Render again.";return;}
-            if(Volatile.Read(ref workerCount)>=workerLimit){e.ApplyQueued=true;e.Message="Apply queued.";return;}
+            if(Volatile.Read(ref workerCount)>=workerLimit){e.ApplyQueued=true;WakePump(applyPump);e.Message="Apply queued.";return;}
             e.ApplyQueued=false;e.Busy=true;e.RenderJob=new Job();e.Message="Encoding final native texture...";
             try{e.Render=ServerMgr.Instance.StartCoroutine(CommitRoutine(p,e,e.RenderJob));}catch(Exception ex){e.Busy=false;e.RenderJob=null;e.Message=ex.Message;}
         }
         private void PollQueuedApplies()
         {
             if(stopping||Volatile.Read(ref workerCount)>=workerLimit)return;
-            foreach(var e in new List<Editor>(editors.Values))
+            foreach(var e in Snapshot(applyScratch,editors.Values))
             {
                 if(!e.ApplyQueued)continue;
                 if(!EditorAllowed(e.Player,e)||!e.HasStage){e.ApplyQueued=false;continue;}
@@ -3614,7 +3760,7 @@ namespace Oxide.Plugins
         }
         private void PruneLibraries()
         {
-            foreach(var ui in new List<LibraryUi>(libraryUis.Values))
+            foreach(var ui in Snapshot(libraryPruneScratch,libraryUis.Values))
             {
                 if(ui.Actor==null){CloseLibraryPreview(ui);foreach(var kv in new List<KeyValuePair<ulong,LibraryUi>>(libraryUis))if(kv.Value==ui)libraryUis.Remove(kv.Key);continue;}
                 if(!ui.Actor.IsConnected||Time.realtimeSinceStartup-ui.Last>600f||
@@ -3632,7 +3778,7 @@ namespace Oxide.Plugins
             {SendReply(p,"Apply or discard the pending Creative Studio design first.");return;}
             CloseEditor(p);CloseModeration(p);CloseLibrary(p);
             var ui=new LibraryUi{Actor=p,Target=admin?target:p.userID,Admin=admin,Last=Time.realtimeSinceStartup};
-            libraryUis[p.userID]=ui;DrawLibrary(ui);
+            libraryUis[p.userID]=ui;WakePump(libraryPrunePump);DrawLibrary(ui);
         }
         private void LibraryLabel(CuiElementContainer c,string text,float x,float y,float w,float h,int size=14)
         {
@@ -3810,7 +3956,7 @@ namespace Oxide.Plugins
             if(op=="checkpoint"&&!settings.LibraryAutoSave)throw new InvalidOperationException("Auto-save is disabled.");
             if(op=="save"||op=="version"||op=="delete"||op=="deleteall")
                 work.Temp=LibraryPath(id,"designs.bin."+Guid.NewGuid().ToString("N")+".stage");
-            libraryActionCooldown[id]=Time.realtimeSinceStartup+1f;libraryIo.Add(id,work);
+            libraryActionCooldown[id]=Time.realtimeSinceStartup+1f;libraryIo.Add(id,work);WakePump(cooldownPump);WakePump(ioPump);
             Interlocked.Increment(ref workerCount);
             try
             {
@@ -3874,7 +4020,7 @@ namespace Oxide.Plugins
         private void PollLibraryIo()
         {
             if(stopping)return;
-            foreach(var work in new List<LibraryIo>(libraryIo.Values))
+            foreach(var work in Snapshot(ioScratch,libraryIo.Values))
             {
                 if(work.Task==null||!work.Task.IsCompleted)continue;
                 libraryIo.Remove(work.Id);
@@ -4084,7 +4230,7 @@ namespace Oxide.Plugins
             foreach(var entry in new List<KeyValuePair<string,LibraryCachedPreview>>(libraryPreviewCache))
                 if(entry.Value.Owner==id){libraryCacheBytes-=entry.Value.Png.Length;libraryPreviewCache.Remove(entry.Key);}
             foreach(var ui in libraryUis.Values)
-                if(ui.Target==id&&ui.Preview!=null){ui.Preview.Stale=true;if(ui.Preview.Cancel!=null)ui.Preview.Cancel.Cancelled=true;}
+                if(ui.Target==id&&ui.Preview!=null){ui.Preview.Stale=true;if(ui.Preview.Cancel!=null)ui.Preview.Cancel.Cancelled=true;WakePump(libraryPreviewPump);}
         }
         private void ReleaseLibraryPreviewImage(LibraryPreview v)
         {
@@ -4123,7 +4269,7 @@ namespace Oxide.Plugins
             int count=0;foreach(var other in libraryUis.Values)if(other.Preview!=null&&other!=ui)count++;
             if(count>=Math.Min(4,settings.MaxOpenEditors))throw new InvalidOperationException("Too many active library inspections. Close another preview first.");
             CloseLibraryPreview(ui);ui.Confirm="";
-            ui.Preview=new LibraryPreview{Design=design,Name=name,Version=version,Deadline=Time.realtimeSinceStartup+30f};
+            ui.Preview=new LibraryPreview{Design=design,Name=name,Version=version,Deadline=Time.realtimeSinceStartup+30f};WakePump(libraryPreviewPump);
             DrawLibraryPreview(ui);
         }
         // Scan the texture table without loading unrelated texture bytes. Read from
@@ -4222,7 +4368,7 @@ namespace Oxide.Plugins
         private void PollLibraryPreviews()
         {
             if(stopping)return;
-            foreach(var ui in new List<LibraryUi>(libraryUis.Values))
+            foreach(var ui in Snapshot(previewScratch,libraryUis.Values))
             {
                 var v=ui.Preview;if(v==null)continue;
                 if(ui.Actor==null){CloseLibraryPreview(ui);continue;}
@@ -4352,7 +4498,7 @@ namespace Oxide.Plugins
             {if(v.Side==key)return;v.Side=key;}
             else return;
             if(v.Cancel!=null)v.Cancel.Cancelled=true;
-            ReleaseLibraryPreviewImage(v);v.Deadline=Time.realtimeSinceStartup+30f;v.Message="Loading selected body view...";
+            ReleaseLibraryPreviewImage(v);v.Deadline=Time.realtimeSinceStartup+30f;v.Message="Loading selected body view...";WakePump(libraryPreviewPump);
             DrawLibraryPreview(ui);
         }
 
@@ -4408,13 +4554,15 @@ namespace Oxide.Plugins
         private void PruneCooldown()
         {
             float now = Time.realtimeSinceStartup;
-            foreach (var pair in new List<KeyValuePair<ulong, float>>(cooldown))
+            foreach (var pair in Snapshot(cooldownScratch,cooldown))
                 if (!jobs.ContainsKey(pair.Key) && now - pair.Value >= settings.CooldownSeconds) cooldown.Remove(pair.Key);
+            foreach (var pair in Snapshot(libraryCooldownScratch,libraryActionCooldown))
+                if (!libraryIo.ContainsKey(pair.Key) && now >= pair.Value) libraryActionCooldown.Remove(pair.Key);
         }
 
         private void Unload()
         {
-            stopping = true;
+            stopping = true;StopAllPumps();
             foreach(var ui in new List<LibraryUi>(libraryUis.Values)){if(ui.Actor!=null)CloseLibrary(ui.Actor);else CloseLibraryPreview(ui);}
             foreach(var work in libraryIo.Values){work.Cancelled=true;if(work.Task!=null&&work.Task.IsCompleted)DeleteLibraryTemp(work);}
             libraryIo.Clear();libraryPreviewCache.Clear();libraryCacheBytes=0;
