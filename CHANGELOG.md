@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.3 — Idle Performance & Memory Optimization (server-tested)
+- Replaced ten permanent recurring timers with demand-driven work pumps, retaining active intervals and safety checks.
+- Reused polling buffers, released references after callbacks, pruned expired cooldown entries and added timer cleanup and throttled error reporting.
+- Added scheduler activity, uptime, timing, error and retained-payload diagnostics to `/tsil perf`.
+- Preserved v0.9.2 permissions, configuration, library storage format, model assets, rendering and cache budgets.
+- Maintainer reported successful idle startup and shutdown tests. After active use, only two housekeeping callbacks occurred over 274.5 seconds; active pumps reached 0/10, starts/stops matched at 61/61, errors remained zero and known retained payload stayed at 39.68 MiB.
+- Exact tested source published. Retained payload is an estimate, not total plugin memory; long-duration and high-concurrency stress tests remain outstanding.
+- Known cosmetic issue: debug/status configuration line still displays v0.9.2; plugin metadata correctly identifies v0.9.3.
+
 ## 0.9.2 — Library Performance (server-tested)
 - Background preparation of personal named-design operations and snapshot reads, with main-thread permission, moderation and tattoo-state checks before publishing.
 - Bounded rendered PNG cache, split texture decoding and library timing diagnostics.
