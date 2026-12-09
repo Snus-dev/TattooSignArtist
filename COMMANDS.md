@@ -26,14 +26,14 @@
 
 Personal access requires the use permission or the configured Rust admin exemption (see permissions). `debug`, `perf`, `cache`, `cache clear`, `cache warm` and `region set/remove` additionally require the admin permission; personal `benchmark` and `region list` remain available to authorized users. F1 alternative: `tattoosignartist.import <arguments>`.
 
-## Performance diagnostics (v0.9.2)
+## Performance diagnostics (v0.9.3)
 
-- `/tsil perf` — report cache, render, map loading, preview capture, CUI serialization/publication and picker queue statistics, library timing, cache hits/misses and background I/O activity.
+- `/tsil perf` — report cache, render, map loading, preview capture, CUI serialization/publication and picker queue statistics, library timing, cache hits/misses, background I/O activity, work-pump counts, callback/error counts, start/stop counts, uptime and known retained-payload estimates.
 - `/tsil cache` — display performance/cache statistics.
 - `/tsil cache clear` — clear shared map cache and queued preloads; open editors retain referenced maps.
 - `/tsil cache warm` — asynchronously queue all eight visual maps for preloading.
 
-These commands require the existing personal-access and moderation gates. Cache loading is subject to the configured memory budget. Cumulative statistics reset on plugin reload.
+These commands require the existing personal-access and moderation gates. Cache loading is subject to the configured memory budget. Cumulative statistics reset on plugin reload. The retained-payload estimate is not total plugin RAM, and the managed heap estimate is server-wide. When all interfaces and sessions close and pending work drains, housekeeping may take until its next 30/60-second tick to stop after cooldowns expire. Open inspections and native sessions retain permission checks. Compare idle callback deltas rather than absolute cumulative Oxide counters.
 
 ## Creative Studio
 
