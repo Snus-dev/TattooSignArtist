@@ -4,7 +4,7 @@
 
 Custom tattoo importing, visual editing, persistent tattoo libraries and moderation for Rust dedicated servers running Oxide.
 
-![Version](https://img.shields.io/badge/version-0.9.5-blue)
+![Version](https://img.shields.io/badge/version-0.9.7-blue)
 ![Platform](https://img.shields.io/badge/platform-Rust%20%2F%20Oxide-orange)
 ![Language](https://img.shields.io/badge/language-C%23-blue)
 ![Status](https://img.shields.io/badge/status-server%20tested-brightgreen)
@@ -244,7 +244,7 @@ Inspect applied artwork on the actual Rust character using the optional, separat
 
 Designed to minimize unnecessary server-thread work through indexed UV projection, asynchronous map preloading, background rendering and library processing, incremental CUI updates and bounded caches.
 
-The demand-driven scheduler introduced in v0.9.3 is retained in v0.9.5: all ten processing and maintenance timers stop when work has drained. Active native sessions and inspections retain their permission checks.
+The demand-driven scheduler introduced in v0.9.3 is retained in v0.9.7: all ten processing and maintenance timers stop when work has drained. Active native sessions and inspections retain their permission checks.
 
 | Measured idle test (v0.9.3) | Result |
 | --- | --- |
@@ -263,6 +263,18 @@ These are maintainer-reported server observations, not controlled load benchmark
 | Quality | 150 ms | 2 | 128 MiB | 10 |
 
 Adaptive sampling and native export resolution are independent of the selected profile. See [PERFORMANCE.md](PERFORMANCE.md) for historical measurements, diagnostic guidance and current concurrency limits.
+
+### Main-thread latency and scalability
+
+v0.9.6 introduces bounded library queues, configurable session limits and a shared soft per-frame budget for scheduled heavy processing. v0.9.7 adds background managed PNG decoding and staged texture capture, reducing synchronous preview work.
+
+| Observed measurement | v0.9.6 | v0.9.7 |
+| --- | ---: | ---: |
+| Maximum charged pump frame | 132.3 ms | 31.5 ms |
+| Library main-thread decode max | 54.3 ms | 0.0 ms |
+| Known retained payload estimate | 39.17 MiB | 39.34 MiB |
+
+In the v0.9.7 test, all 26 managed decodes succeeded without Unity fallback. These are separate maintainer-reported test sessions, not controlled load benchmarks or proof of 100+ simultaneous-user capacity. The soft budget cannot interrupt an individual operation. See [PERFORMANCE.md](PERFORMANCE.md) for latency histograms, current capacity limits and remaining bottlenecks.
 
 ## Configuration
 
@@ -283,10 +295,21 @@ Edit `oxide/config/TattooSignArtist.json` and reload the plugin. The main server
 | `LibraryPreviewCacheMiB` | 8 MiB |
 | `PreloadVisualMaps` | true |
 | `PickerButtonsPerFrame` | 48 |
+| `MaxNativeSessions` | 24 |
+| `MaxOpenLibraries` | 48 |
+| `MaxLibraryPreviews` | 4 |
+| `MaxPendingLibraryOperations` | 32 |
+| `LibraryQueueTimeoutSeconds` | 60 |
+| `MainThreadPumpBudgetMs` | 4 |
+| `SessionReservationMiB` | 1024 |
+| `EnableManagedPreviewPng` | true |
 
 See [CONFIGURATION.md](CONFIGURATION.md) for additional settings, profile overrides and the server data layout.
 
 ## Security and limitations
+
+- Managed preview PNG decoding supports common non-interlaced 8-bit RGB/RGBA textures; unsupported formats use Unity fallback. FileStorage, native application, imports and persistence can still cause main-thread spikes. Global download/disk quotas and high-concurrency testing remain outstanding.
+- The exact approved v0.9.7 source still shows v0.9.5 in the `/tsil help` banner; plugin metadata and debug output report v0.9.7.
 
 - The v0.9.5 GUI uses standard Rust CUI panels; rounded cards, custom icons and native editor styling are not included. Full HD is the primary design target. Other aspect ratios have geometry checks but still require live testing.
 
