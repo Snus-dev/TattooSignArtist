@@ -1,0 +1,73 @@
+# Configuration and data
+
+[Back to README](README.md) · [Installation](INSTALLATION.md) · [Permissions](PERMISSIONS.md) · [Performance](PERFORMANCE.md)
+
+The plugin generates `oxide/config/TattooSignArtist.json` on installation. Existing values may override defaults. Back up the configuration and runtime data before changes, and reload the plugin after editing the configuration.
+
+## File layout and selected settings
+
+```text
+oxide/
+├── plugins/
+│   └── TattooSignArtist.cs
+├── config/
+│   └── TattooSignArtist.json
+└── data/
+    └── TattooSignArtist/
+        ├── <model-view>.png
+        ├── <model-view>.map.gz
+        ├── library/
+        │   └── <SteamID64>/
+        │       ├── designs.bin
+        │       ├── recovery.bin
+        │       ├── undo.bin
+        │       └── review.lock (when quarantined)
+        └── moderation/
+            ├── bans.txt
+            ├── audit.log
+            └── <SteamID64>.backup
+```
+
+| Configuration option | Description |
+| --- | --- |
+| `RequirePermissionForAdmins` | If true, Rust administrators also require the custom-import use permission. Default: false. Native and library permissions are always explicit. |
+| `PerformanceProfile` | performance, balanced (default), or quality. |
+| `MaxDownloadBytes` | Maximum image download size (default 12 MiB / 12,582,912 bytes). |
+| `MaxImageDimension` | Maximum accepted input image dimension (default 4096). |
+| `MaxConcurrentImports` | Concurrent imports (default 2). |
+| `CooldownSeconds` | Personal import cooldown (default 10 seconds). |
+| `EnableDragPlacement` | Enable experimental drag placement. |
+| `MaxOpenEditors` | Maximum simultaneous editors (default 8). |
+| `EditorIdleMinutes` | Editor inactivity timeout (default 20). |
+| `MaxDraftLayers` | Kept layer limit (default 4). |
+| `MaxEditorSourceMiB` | Source memory budget per editor (default 24 MiB). |
+| `MaxModerationBackups` | Archived backups per player (default 5). |
+| `ConfirmModerationActions` | Confirm destructive dashboard actions (default true). |
+| `EnableNative3D` | Separate experimental native editor (default false). |
+| `EnableTattooLibrary` | Enable personal library access (default true). |
+| `LibraryAutoSave` | Capture automatic recovery snapshots (default true). |
+| `LibraryRestoreOnRespawn` | Optional recovery when both tattoo regions are empty (default false). |
+| `MaxLibraryDesigns` | Named designs per player (default 12). |
+| `MaxLibraryVersions` | Versions per design (default 5). |
+| `MaxLibraryMiB` | Named-design storage budget per player (default 32 MiB). |
+| `LibraryPreviewCacheMiB` | Rendered preview cache budget (default 8 MiB; 0 disables caching, maximum 32 MiB and 64 entries). |
+| `PreloadVisualMaps` | Asynchronously preload the eight visual maps (default true). |
+| `PickerButtonsPerFrame` | Global picker-button delivery cap (default 48, range 16–96). |
+
+### Performance profiles
+
+| Profile | Preview debounce | Render workers | Model cache budget | Undo history limit |
+| --- | ---: | ---: | ---: | ---: |
+| Performance | 500 ms | 1 | 32 MiB | 3 |
+| Balanced | 250 ms | 2 | 64 MiB | 5 |
+| Quality | 150 ms | 2 | 128 MiB | 10 |
+
+Individual configuration overrides may change these defaults. Adaptive placement sampling is independent of the performance profile, with up to 16 samples per projected pixel. The preview and final export share staged pixels; native output dimensions remain unchanged.
+
+### Profile overrides
+
+`PreviewDebounceMs`, `MaxRenderWorkers`, `ModelCacheMiB` and `UndoHistory` can override the selected profile; zero selects its default. Existing download limits remain independent of the profile. See [Performance](PERFORMANCE.md) for measured results and diagnostic guidance.
+
+## Runtime data safety
+
+Keep personal libraries, recovery and undo snapshots, review locks, drafts, moderation backups, logs and server configuration private. Never commit them to this repository. Do not overwrite or delete existing runtime files when installing the included model assets. Cache invalidation tracks plugin mutations rather than manual changes to storage; abrupt termination can leave ignored staging files. Recovery and undo snapshots have separately bounded storage outside the named-design budget.
