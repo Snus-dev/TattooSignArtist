@@ -15,7 +15,7 @@ using UnityEngine.Networking;
 
 namespace Oxide.Plugins
 {
-    [Info("TattooSignArtist", "Snus", "0.9.3")]
+    [Info("TattooSignArtist", "Snus", "0.9.5")]
     [Description("Native Rust tattoo importer with indexed visual placement, incremental CUI, worker PNG encoding and undo/redo.")]
     public class TattooSignArtist : RustPlugin
     {
@@ -877,20 +877,90 @@ namespace Oxide.Plugins
             moderationUi[actor.userID]=ui;WakePump(editorPrunePump);DrawModeration(actor,ui);
         }
         private static string ModCmd(ModerationUi ui,string command){return "tsa.moderation "+ui.Token+" "+command;}
+
+        // Art of Rust-inspired warm charcoal palette. Decorative panels are
+        // inserted before controls and never touch the preview/picker transforms.
+        private const string UiBackground="0.0824 0.0745 0.0627 1";
+        private const string UiBackdrop="0.0471 0.0392 0.0353 1";
+        private const string UiHeader="0.1059 0.0902 0.0784 1";
+        private const string UiCard="0.1294 0.1137 0.0980 1";
+        private const string UiBorder="0.2196 0.1882 0.1647 1";
+        private const string UiInput="0.1451 0.1373 0.1294 1";
+        private const string UiSecondary="0.2000 0.1725 0.1529 1";
+        private const string UiSelected="0.6588 0.1961 0.1294 1";
+        private const string UiPrimary="0.7725 0.2392 0.1569 1";
+        private const string UiDanger="0.4706 0.1412 0.1176 1";
+        private const string UiText="0.9608 0.9333 0.9098 1";
+        private const string UiMuted="0.6588 0.6078 0.5647 1";
+        private const string UiAccent="0.9804 0.3882 0.2706 1";
+        private const string UiOutline="1 0.37 0.23 0.95";
+        private const string UiMarker="1 0.37 0.23 0.95";
+
+        private static void ThemePanel(CuiElementContainer c,string parent,string name,float l,float b,float r,float top,string color)
+        {
+            c.Add(new CuiPanel{Image={Color=color},RectTransform={AnchorMin=A(l,b),AnchorMax=A(r,top)}},parent,name);
+        }
+        private static void ThemeCard(CuiElementContainer c,string parent,string name,float l,float b,float r,float top)
+        {
+            ThemePanel(c,parent,name,l,b,r,top,UiBorder);
+            c.Add(new CuiPanel{Image={Color=UiCard},RectTransform={AnchorMin="0 0",AnchorMax="1 1",OffsetMin="0.5 0.5",OffsetMax="-0.5 -0.5"}},name,name+".Fill");
+        }
+        // A full-screen opaque child covers the game HUD while the interactive shell
+        // retains its normalized margins. No change to picker-relative coordinates.
+        private static void ThemeBackdrop(CuiElementContainer c,string root,float left,float bottom,float right,float top)
+        {
+            float w=right-left,h=top-bottom;
+            ThemePanel(c,root,root+".Theme.Backdrop",-left/w,-bottom/h,(1f-left)/w,(1f-bottom)/h,UiBackdrop);
+            ThemePanel(c,root,root+".Theme.Surface",0f,0f,1f,1f,UiBackground);
+        }
+        private static string ThemeTitle(string section)
+        {return "TATTOO SIGN ARTIST / <color=#FA6345>"+section+"</color>";}
+        private static void ThemeHeader(CuiElementContainer c,string root,float bottom)
+        {
+            ThemePanel(c,root,root+".Theme.Header",0f,bottom,1f,1f,UiHeader);
+            ThemePanel(c,root,root+".Theme.Accent",.012f,bottom+.012f,.016f,.982f,UiPrimary);
+            ThemePanel(c,root,root+".Theme.Divider",0f,bottom,1f,bottom+.002f,UiBorder);
+        }
+        private static bool ThemeSection(string text)
+        {
+            return text!=null&&(text.StartsWith("01   ",StringComparison.Ordinal)||text.StartsWith("02   ",StringComparison.Ordinal)||text.StartsWith("03   ",StringComparison.Ordinal)||text=="TRANSFORM");
+        }
+        private static string EditorButtonColor(Editor e,string cmd,bool active)
+        {
+            if(cmd=="clear"||cmd=="discard"||cmd=="draft delete"&&e.ConfirmDeleteDraft||cmd=="close"&&e.ConfirmClose)return UiDanger;
+            if(cmd=="undo"||cmd=="redo"||cmd=="discardactive"||cmd=="draft delete"||cmd.StartsWith("layerdel ",StringComparison.Ordinal))return UiSecondary;
+            if(cmd=="load"||cmd=="preview"||cmd=="apply"&&active)return UiPrimary;
+            return active?UiSelected:UiSecondary;
+        }
+        private static string ModerationButtonColor(ModerationUi ui,string cmd,bool danger)
+        {
+            if(danger&&cmd!="unban")return UiDanger;
+            if(cmd=="filter "+ui.Filter||cmd=="mode "+ui.Mode||cmd=="select "+ui.Target.ToString(CultureInfo.InvariantCulture))return UiSelected;
+            if(cmd=="edit"||cmd=="library"||cmd.StartsWith("set ",StringComparison.Ordinal))return UiPrimary;
+            return UiSecondary;
+        }
+        private static string LibraryButtonColor(string cmd,bool danger,bool active)
+        {
+            if(danger&&cmd!="release")return UiDanger;
+            if(cmd=="save"||cmd=="restore"||cmd.StartsWith("wear ",StringComparison.Ordinal)||cmd.StartsWith("version ",StringComparison.Ordinal))return UiPrimary;
+            if(cmd.StartsWith("preview ",StringComparison.Ordinal))return UiSecondary;
+            return active?UiSelected:UiSecondary;
+        }
+
         private void ModLabel(CuiElementContainer c,string text,float x,float y,float w,float h,int size=14)
         {
-            c.Add(new CuiLabel{Text={Text=text,FontSize=size,Align=TextAnchor.MiddleLeft,Color="0.89 0.93 0.96 1"},RectTransform={AnchorMin=A(x,y),AnchorMax=A(x+w,y+h)}},ModRoot);
+            c.Add(new CuiLabel{Text={Text=text,FontSize=size,Align=TextAnchor.MiddleLeft,Color=ThemeSection(text)?UiAccent:size<=12?UiMuted:UiText},RectTransform={AnchorMin=A(x,y),AnchorMax=A(x+w,y+h)}},ModRoot);
         }
         private void ModButton(CuiElementContainer c,ModerationUi ui,string label,string command,float x,float y,float w,float h,bool danger=false)
         {
-            c.Add(new CuiButton{Button={Color=danger?"0.53 0.22 0.20 1":"0.18 0.31 0.36 1",Command=ModCmd(ui,command)},
-                Text={Text=label,FontSize=13,Align=TextAnchor.MiddleCenter},RectTransform={AnchorMin=A(x,y),AnchorMax=A(x+w,y+h)}},ModRoot);
+            c.Add(new CuiButton{Button={Color=ModerationButtonColor(ui,command,danger),Command=ModCmd(ui,command)},
+                Text={Text=label,FontSize=13,Align=TextAnchor.MiddleCenter,Color=UiText},RectTransform={AnchorMin=A(x,y),AnchorMax=A(x+w,y+h)}},ModRoot);
         }
         private void ModInput(CuiElementContainer c,ModerationUi ui,string field,string value,float y)
         {
             string name=ModRoot+"."+field;
-            c.Add(new CuiPanel{Image={Color="0.12 0.17 0.21 1"},RectTransform={AnchorMin=A(.42f,y),AnchorMax=A(.95f,y+.052f)}},ModRoot,name);
-            c.Add(new CuiElement{Parent=name,Components={new CuiInputFieldComponent{Text=value,Command=ModCmd(ui,field),CharsLimit=2048,FontSize=13,Align=TextAnchor.MiddleLeft,Color="0.94 0.96 1 1",NeedsKeyboard=true},new CuiRectTransformComponent{AnchorMin="0.02 0",AnchorMax="0.98 1"}}});
+            c.Add(new CuiPanel{Image={Color=UiInput},RectTransform={AnchorMin=A(.42f,y),AnchorMax=A(.95f,y+.052f)}},ModRoot,name);
+            c.Add(new CuiElement{Parent=name,Components={new CuiInputFieldComponent{Text=value,Command=ModCmd(ui,field),CharsLimit=2048,FontSize=13,Align=TextAnchor.MiddleLeft,Color=UiText,NeedsKeyboard=true},new CuiRectTransformComponent{AnchorMin="0.02 0",AnchorMax="0.98 1"}}});
         }
         private static string SafeDisplay(string name)
         {
@@ -903,8 +973,14 @@ namespace Oxide.Plugins
             ui.Token=Guid.NewGuid().ToString("N");
             CuiHelper.DestroyUi(actor,ModRoot);
             var c=new CuiElementContainer();
-            c.Add(new CuiPanel{Image={Color="0.075 0.095 0.12 0.98"},RectTransform={AnchorMin="0.10 0.10",AnchorMax="0.90 0.90"},CursorEnabled=true,KeyboardEnabled=true},"Overlay",ModRoot);
-            ModLabel(c,"TATTOO SIGN ARTIST / MODERATION",.035f,.91f,.77f,.065f,20);
+            c.Add(new CuiPanel{Image={Color=UiBackground},RectTransform={AnchorMin="0.10 0.10",AnchorMax="0.90 0.90"},CursorEnabled=true,KeyboardEnabled=true},"Overlay",ModRoot);
+            ThemeBackdrop(c,ModRoot,.10f,.10f,.90f,.90f);
+            ThemeHeader(c,ModRoot,.897f);
+            ThemeCard(c,ModRoot,ModRoot+".Theme.Players",.020f,.11f,.400f,.893f);
+            ThemeCard(c,ModRoot,ModRoot+".Theme.Target",.410f,.59f,.970f,.893f);
+            ThemeCard(c,ModRoot,ModRoot+".Theme.Import",.410f,.192f,.970f,.58f);
+            ThemeCard(c,ModRoot,ModRoot+".Theme.Actions",.410f,.025f,.970f,.187f);
+            ModLabel(c,ThemeTitle("MODERATION"),.035f,.91f,.77f,.065f,20);
             ModButton(c,ui,"CLOSE","close",.86f,.92f,.10f,.05f);
             var allPlayers=ModerationPlayers();var players=new List<BasePlayer>();
             foreach(var p in allPlayers)
@@ -914,9 +990,9 @@ namespace Oxide.Plugins
                 players.Add(p);
             }
             int maxPage=Math.Max(0,(players.Count-1)/10);ui.Page=Math.Max(0,Math.Min(maxPage,ui.Page));
-            ModLabel(c,"SEARCH USERNAME / STEAMID",.035f,.85f,.35f,.035f,13);
-            c.Add(new CuiPanel{Image={Color="0.13 0.17 0.21 1"},RectTransform={AnchorMin=A(.035f,.803f),AnchorMax=A(.385f,.845f)}},ModRoot,"TSA.ModSearch");
-            c.Add(new CuiElement{Parent="TSA.ModSearch",Components={new CuiInputFieldComponent{Text=ui.Search,Command=ModCmd(ui,"search"),CharsLimit=64,FontSize=13,Align=TextAnchor.MiddleLeft,Color="0.94 0.96 1 1",NeedsKeyboard=true},new CuiRectTransformComponent{AnchorMin="0.02 0",AnchorMax="0.98 1"}}});
+            ModLabel(c,"01   SEARCH USERNAME / STEAMID",.035f,.85f,.35f,.035f,13);
+            c.Add(new CuiPanel{Image={Color=UiInput},RectTransform={AnchorMin=A(.035f,.803f),AnchorMax=A(.385f,.845f)}},ModRoot,"TSA.ModSearch");
+            c.Add(new CuiElement{Parent="TSA.ModSearch",Components={new CuiInputFieldComponent{Text=ui.Search,Command=ModCmd(ui,"search"),CharsLimit=64,FontSize=13,Align=TextAnchor.MiddleLeft,Color=UiText,NeedsKeyboard=true},new CuiRectTransformComponent{AnchorMin="0.02 0",AnchorMax="0.98 1"}}});
             ModButton(c,ui,"ALL","filter all",.035f,.754f,.108f,.04f);
             ModButton(c,ui,"ONLINE","filter online",.15f,.754f,.108f,.04f);
             ModButton(c,ui,"SLEEPING","filter sleeping",.265f,.754f,.12f,.04f);
@@ -925,9 +1001,12 @@ namespace Oxide.Plugins
                 var p=players[ui.Page*10+i];
                 ModButton(c,ui,(p.userID==ui.Target?"* ":"")+SafeDisplay(p.displayName)+(p.IsConnected?"":" [sleeping]"),"select "+p.userID,.035f,.705f-i*.053f,.35f,.046f);
             }
-            ModButton(c,ui,"<","prev",.035f,.13f,.085f,.05f);
-            ModLabel(c,(ui.Page+1)+" / "+(maxPage+1),.14f,.13f,.14f,.05f);
-            ModButton(c,ui,">","next",.30f,.13f,.085f,.05f);
+            if(maxPage>0)
+            {
+                ModButton(c,ui,"<","prev",.035f,.13f,.085f,.05f);
+                ModLabel(c,(ui.Page+1)+" / "+(maxPage+1),.14f,.13f,.14f,.05f);
+                ModButton(c,ui,">","next",.30f,.13f,.085f,.05f);
+            }
             BasePlayer target=null;foreach(var p in allPlayers)if(p.userID==ui.Target){target=p;break;}
             if(target!=null)
             {
@@ -940,11 +1019,11 @@ namespace Oxide.Plugins
                 ModButton(c,ui,"RESTORE","restore",.42f,.603f,.17f,.052f);
                 ModButton(c,ui,ImportBanned(target.userID)?"UNBAN":"BAN IMPORT",ImportBanned(target.userID)?"unban":"ban",.60f,.603f,.17f,.052f,true);
                 ModButton(c,ui,"CANCEL JOB","cancel",.78f,.603f,.17f,.052f);
-                ModLabel(c,"HEAD IMAGE URL (press Enter to save)",.42f,.545f,.53f,.045f);
-                ModInput(c,ui,"headurl",ui.Head,.49f);
-                ModLabel(c,"BODY IMAGE URL (press Enter to save)",.42f,.44f,.53f,.045f);
-                ModInput(c,ui,"bodyurl",ui.Body,.385f);
-                ModLabel(c,"Resize: "+ui.Mode,.42f,.335f,.53f,.045f);
+                ModLabel(c,"HEAD IMAGE URL (press Enter to save)",.42f,.535f,.53f,.038f);
+                ModInput(c,ui,"headurl",ui.Head,.478f);
+                ModLabel(c,"BODY IMAGE URL (press Enter to save)",.42f,.435f,.53f,.038f);
+                ModInput(c,ui,"bodyurl",ui.Body,.378f);
+                ModLabel(c,"Resize: "+ui.Mode,.42f,.332f,.53f,.04f);
                 ModButton(c,ui,"FIT","mode fit",.42f,.28f,.17f,.05f);
                 ModButton(c,ui,"STRETCH","mode stretch",.60f,.28f,.17f,.05f);
                 ModButton(c,ui,"CROP","mode crop",.78f,.28f,.17f,.05f);
@@ -968,7 +1047,7 @@ namespace Oxide.Plugins
                 }
             }
             else ModLabel(c,"Select a player on the left.",.42f,.75f,.53f,.07f,16);
-            ModLabel(c,"Made by Snus",.84f,.015f,.15f,.04f,12);
+            ModLabel(c,"Made by Snus",.035f,.045f,.35f,.035f,12);
             CuiHelper.AddUi(actor,c);
         }
         private void RequestModerationAction(BasePlayer actor,ModerationUi ui,string[] args)
@@ -1085,7 +1164,7 @@ namespace Oxide.Plugins
             if(p!=null&&(args==null||args.Length==0||(args.Length==1&&args[0].Equals("help",StringComparison.OrdinalIgnoreCase)))
                 &&(NativePermission(p)||LibraryPermission(p))&&!PersonalPermission(p))
             {
-                SendReply(p,"TattooSignArtist 0.9.3: /tattoo or /tsil native opens your own native Rust tattoo editor. /tsil native status shows session status. Native mode is "+(settings.EnableNative3D?"enabled":"disabled")+". /tsil library opens saved tattoos with "+LibraryPerm+". Custom image importing requires "+Perm+".");
+                SendReply(p,"TattooSignArtist 0.9.5: /tattoo or /tsil native opens your own native Rust tattoo editor. /tsil native status shows session status. Native mode is "+(settings.EnableNative3D?"enabled":"disabled")+". /tsil library opens saved tattoos with "+LibraryPerm+". Custom image importing requires "+Perm+".");
                 return;
             }
             if (!Allowed(p))
@@ -1101,7 +1180,7 @@ namespace Oxide.Plugins
             if (mode == "help")
             {
                 SendReply(p,
-                    "TattooSignArtist 0.9.3\n" +
+                    "TattooSignArtist 0.9.5\n" +
                     "/tsil library (saved tattoos) | /tsil gui (Creative Studio) | /tattoo or /tsil native (separate native permission) | /tsil native status | /tsil region list | /tsil admin help\n" +
                     "/tsil head <image URL> [fit|stretch|crop] [transparent|#RRGGBB]\n" +
                     "/tsil body <image URL> [fit|stretch|crop] [transparent|#RRGGBB]\n" +
@@ -1114,7 +1193,7 @@ namespace Oxide.Plugins
             }
             if (mode == "status" || mode == "debug")
             {
-                SendReply(p, "v0.9.2; resize=" + settings.ResizeMode + "; background=" + settings.BackgroundColor + "; auto-resize=" + settings.AutoResizeImages + "; active imports: " + jobs.Count + "/" + settings.MaxConcurrentImports + "; yours: " + jobs.ContainsKey(p.userID) + "; head CRC: " + p.tattooHeadCrc + "; body CRC: " + p.tattooBodyCrc);
+                SendReply(p, "v0.9.5; resize=" + settings.ResizeMode + "; background=" + settings.BackgroundColor + "; auto-resize=" + settings.AutoResizeImages + "; active imports: " + jobs.Count + "/" + settings.MaxConcurrentImports + "; yours: " + jobs.ContainsKey(p.userID) + "; head CRC: " + p.tattooHeadCrc + "; body CRC: " + p.tattooBodyCrc);
                 if (mode == "debug")
                     Puts("Native API: " + typeof(BasePlayer).Assembly.FullName + "; player=" + p.UserIDString + "; head CRC=" + p.tattooHeadCrc + "; body CRC=" + p.tattooBodyCrc + "; tattoo editor=" + p.HasTattooArtist());
                 return;
@@ -2219,10 +2298,10 @@ namespace Oxide.Plugins
         private static string F(float n) { return n.ToString("0.####",CultureInfo.InvariantCulture); }
         private static string A(float x,float y) { return F(x)+" "+F(y); }
         private static string Cmd(Editor e,string cmd) { return EditorCommand+e.Token+" "+cmd; }
-        private void Label(CuiElementContainer c,string t,float x,float y,float w,float h,int size=14,TextAnchor align=TextAnchor.MiddleLeft,string color="0.87 0.91 0.95 1")
-        { c.Add(new CuiLabel { Text={Text=t,FontSize=size,Align=align,Color=color},RectTransform={AnchorMin=A(x,y),AnchorMax=A(x+w,y+h)} },"TSA.Controls.Content"); }
+        private void Label(CuiElementContainer c,string t,float x,float y,float w,float h,int size=14,TextAnchor align=TextAnchor.MiddleLeft,string color=UiText)
+        { c.Add(new CuiLabel { Text={Text=t,FontSize=size,Align=align,Color=ThemeSection(t)?UiAccent:size<=12&&color==UiText?UiMuted:color},RectTransform={AnchorMin=A(x,y),AnchorMax=A(x+w,y+h)} },"TSA.Controls.Content"); }
         private void Btn(CuiElementContainer c,Editor e,string text,string cmd,float x,float y,float w,float h,bool active=false)
-        { c.Add(new CuiButton { Button={Color=active?"0.16 0.43 0.46 1":"0.20 0.25 0.30 1",Command=Cmd(e,cmd)},Text={Text=text,FontSize=13,Align=TextAnchor.MiddleCenter,Color="0.95 0.97 1 1"},RectTransform={AnchorMin=A(x,y),AnchorMax=A(x+w,y+h)} },"TSA.Controls.Content"); }
+        { c.Add(new CuiButton { Button={Color=EditorButtonColor(e,cmd,active),Command=Cmd(e,cmd)},Text={Text=text,FontSize=13,Align=TextAnchor.MiddleCenter,Color=UiText},RectTransform={AnchorMin=A(x,y),AnchorMax=A(x+w,y+h)} },"TSA.Controls.Content"); }
                 // Mesh-derived, orthographic projection maps generated from the supplied client meshes.
         private const int VW=320,VH=512,VHead=512*512,VBody=2048*1024;
         private const int PickStep=10;
@@ -2238,7 +2317,7 @@ namespace Oxide.Plugins
             public readonly Dictionary<int,string> PickerTemplates=new Dictionary<int,string>();
             public long PickerTemplateBytes;
             public long LastUse;
-            public long Bytes { get { return 4L*(Pick.Length+Offsets.Length+Atlas.Length+Base.Length)+Hits.Count*160L+BasePng.Length+PickerTemplateBytes; } }
+            public long Bytes { get { return 4L*(Pick.Length+Offsets.Length+Atlas.Length+Base.Length)+Hits.Count*160L+(BasePng==null?0:BasePng.Length)+PickerTemplateBytes; } }
         }
         private sealed class HistoryEntry { public int Region; public byte[] Data; }
         private readonly Dictionary<string,VisualMap> modelCache=new Dictionary<string,VisualMap>();
@@ -2320,9 +2399,9 @@ namespace Oxide.Plugins
         {
             if(e.LoadingUiOpen||!EditorAllowed(p,e))return;
             CancelPickerUi(e);CuiHelper.DestroyUi(p,EditorRoot);var c=new CuiElementContainer();
-            c.Add(new CuiPanel{Image={Color="0.075 0.095 0.12 0.98"},RectTransform={AnchorMin="0.31 0.40",AnchorMax="0.69 0.60"},CursorEnabled=true},"Overlay",EditorRoot);
-            c.Add(new CuiLabel{Text={Text="TATTOO SIGN ARTIST / CREATIVE STUDIO\nLoading character view...",FontSize=16,Align=TextAnchor.MiddleCenter},RectTransform={AnchorMin="0.04 0.35",AnchorMax="0.96 0.96"}},EditorRoot);
-            c.Add(new CuiButton{Button={Color="0.20 0.25 0.30 1",Command=Cmd(e,"close")},Text={Text="CANCEL",FontSize=13,Align=TextAnchor.MiddleCenter},RectTransform={AnchorMin="0.32 0.08",AnchorMax="0.68 0.32"}},EditorRoot);
+            c.Add(new CuiPanel{Image={Color=UiBackground},RectTransform={AnchorMin="0.31 0.40",AnchorMax="0.69 0.60"},CursorEnabled=true},"Overlay",EditorRoot);
+            c.Add(new CuiLabel{Text={Text="TATTOO SIGN ARTIST / CREATIVE STUDIO\nLoading character view...",FontSize=16,Align=TextAnchor.MiddleCenter,Color=UiText},RectTransform={AnchorMin="0.04 0.35",AnchorMax="0.96 0.96"}},EditorRoot);
+            c.Add(new CuiButton{Button={Color=UiSecondary,Command=Cmd(e,"close")},Text={Text="CANCEL",FontSize=13,Align=TextAnchor.MiddleCenter,Color=UiText},RectTransform={AnchorMin="0.32 0.08",AnchorMax="0.68 0.32"}},EditorRoot);
             SendUi(p,c);e.LoadingUiOpen=true;e.UiOpen=false;
         }
         private void PollVisualMaps()
@@ -2472,7 +2551,23 @@ namespace Oxide.Plugins
         private static void DecodeVisualMapPng(VisualMap map)
         {
             Texture2D t=null;
-            try{t=new Texture2D(2,2,TextureFormat.RGBA32,false);if(!t.LoadImage(map.BasePng,false)||t.width!=VW||t.height!=VH)throw new Exception("Invalid mannequin PNG.");map.Base=t.GetPixels32();}
+            try{t=new Texture2D(2,2,TextureFormat.RGBA32,false);if(!t.LoadImage(map.BasePng,false)||t.width!=VW||t.height!=VH)throw new Exception("Invalid mannequin PNG.");map.Base=t.GetPixels32();
+                // The eight shipped assets use this exact flat background colour.
+                // Guard against touching any projected body pixel (Pick is top-down;
+                // Unity's pixel array is bottom-up). Preserve shading and UV data.
+                bool changed=false;
+                for(int i=0;i<map.Pick.Length;i++)
+                {
+                    if(map.Pick[i]>=0)continue;
+                    int dst=(VH-1-i/VW)*VW+i%VW;
+                    Color32 px=map.Base[dst];
+                    if(px.r!=25||px.g!=31||px.b!=38||px.a!=255)continue;
+                    map.Base[dst]=new Color32(33,29,25,255);changed=true;
+                }
+                // The old PNG would show the blue backdrop. Rebuild it lazily on
+                // the existing preview worker and cache only the full blank view.
+                if(changed)map.BasePng=null;
+            }
             finally{if(t!=null)UnityEngine.Object.Destroy(t);}
         }
         private static int[] ReadMapInts(BinaryReader r,int count)
@@ -2522,7 +2617,7 @@ namespace Oxide.Plugins
             if(e.BasePreview!=null){e.BasePreviewWanted=true;WakePump(basePump);return;}
             var target=EditTarget(e);if(target==null)return;
             var map=e.Visual;uint headCrc=target.tattooHeadCrc,bodyCrc=target.tattooBodyCrc;
-            if(headCrc==0&&bodyCrc==0&&e.Zoom==100)
+            if(headCrc==0&&bodyCrc==0&&e.Zoom==100&&map.BasePng!=null)
             {
                 try{StoreEditorPreview(e,map.BasePng);e.PreviewHead=headCrc;e.PreviewBody=bodyCrc;e.PreviewSnapshot=true;e.BasePreviewWanted=false;}
                 catch(Exception ex){e.FailedBaseRevision=e.VisualRevision;e.BasePreviewWanted=false;e.Message="Body preview failed: "+ex.Message;}
@@ -2579,6 +2674,8 @@ namespace Oxide.Plugins
                         try
                         {
                             byte[] bytes=work.Task.GetAwaiter().GetResult();if(bytes==null)throw new Exception("Preview cancelled.");
+                            if(work.Head==0&&work.Body==0&&work.Left==0&&work.Top==0&&work.Width==VW&&work.Height==VH&&work.Map.BasePng==null)
+                            {work.Map.BasePng=bytes;TrimCache();}
                             StoreEditorPreview(e,bytes);e.PreviewHead=work.Head;e.PreviewBody=work.Body;e.PreviewSnapshot=true;basePreviewCount++;e.BasePreviewWanted=false;
                         }
                         catch(Exception ex){e.FailedBaseRevision=e.VisualRevision;e.BasePreviewWanted=false;e.Message="Body preview failed: "+ex.GetBaseException().Message;}
@@ -2767,37 +2864,42 @@ namespace Oxide.Plugins
             if(!rebuild&&e.UiUrlDirty)RefreshUrlField(p,e);
             var batch=new CuiElementContainer();
             UpdateControlGroup(p,e,batch,"header",UiKey(e.Remote,e.Remote?SafeDisplay(target.displayName):"",e.Remote?target.IsConnected:false,e.ConfirmClose,!e.Remote&&LibraryAllowed(p)),c=>{
-                Label(c,e.Remote?"TATTOO SIGN ARTIST  /  ADMIN STUDIO":"TATTOO SIGN ARTIST  /  CREATIVE STUDIO",.025f,.94f,.70f,.045f,20);
+                Label(c,ThemeTitle(e.Remote?"ADMIN STUDIO":"CREATIVE STUDIO"),.025f,.94f,.70f,.045f,20);
                 if(e.Remote)
                 {
-                    Label(c,"TARGET: "+SafeDisplay(target.displayName)+" / "+e.TargetId+(target.IsConnected?"":" [sleeping]"),.025f,.895f,.70f,.04f,13,TextAnchor.MiddleLeft,"1 .72 .35 1");
+                    Label(c,"TARGET: "+SafeDisplay(target.displayName)+" / "+e.TargetId+(target.IsConnected?"":" [sleeping]"),.025f,.895f,.70f,.04f,13,TextAnchor.MiddleLeft,UiAccent);
                     Btn(c,e,"MODERATION","moderation",.74f,.94f,.13f,.04f);
                 }
-                if(!e.Remote&&LibraryAllowed(p))Btn(c,e,"LIBRARY","library",.74f,.94f,.13f,.04f);
+                if(!e.Remote)
+                {
+                    Label(c,"Import, place and preview tattoo designs",.025f,.895f,.70f,.035f,13,TextAnchor.MiddleLeft,UiMuted);
+                    if(LibraryAllowed(p))Btn(c,e,"LIBRARY","library",.74f,.94f,.13f,.04f);
+                }
                 Btn(c,e,e.ConfirmClose?"CONFIRM CLOSE":"CLOSE","close",.875f,.94f,.10f,.04f);
             });
             UpdateControlGroup(p,e,batch,"source",UiKey(e.Busy&&jobs.ContainsKey(e.Owner),e.Source!=null,e.SourceName,e.Mode),c=>{
-                Label(c,"01   IMAGE & TRANSFORM",.025f,.835f,.28f,.04f,15);
+                Label(c,"01   IMAGE / IMPORT",.025f,.835f,.265f,.04f,15);
+                Label(c,"TRANSFORM",.025f,.608f,.265f,.023f,13);
                 Btn(c,e,e.Busy&&jobs.ContainsKey(e.Owner)?"CANCEL LOAD":"LOAD IMAGE",e.Busy&&jobs.ContainsKey(e.Owner)?"canceljob":"load",.025f,.73f,.265f,.043f);
-                Label(c,e.Source==null?"Paste URL, press Enter, then Load":e.SourceName+" | source ready",.025f,.685f,.29f,.04f,12);
-                Btn(c,e,"FIT","mode fit",.025f,.635f,.083f,.04f,e.Mode=="fit");
-                Btn(c,e,"STRETCH","mode stretch",.115f,.635f,.085f,.04f,e.Mode=="stretch");
-                Btn(c,e,"CROP","mode crop",.207f,.635f,.083f,.04f,e.Mode=="crop");
+                Label(c,e.Source==null?"Paste URL, press Enter, then Load":e.SourceName+" | source ready",.025f,.685f,.265f,.04f,12);
+                Btn(c,e,"FIT","mode fit",.025f,.642f,.083f,.04f,e.Mode=="fit");
+                Btn(c,e,"STRETCH","mode stretch",.115f,.642f,.085f,.04f,e.Mode=="stretch");
+                Btn(c,e,"CROP","mode crop",.207f,.642f,.083f,.04f,e.Mode=="crop");
             });
             UpdateControlGroup(p,e,batch,"scale",UiKey(e.Scale),c=>{
                 NumericControl(c,e,"Scale (%)",e.Scale,"scale",.025f,.58f,10);
             });
             UpdateControlGroup(p,e,batch,"rotation",UiKey(e.Rotation),c=>{
-                NumericControl(c,e,"Rotation (deg)",e.Rotation,"rotation",.025f,.505f,15);
+                NumericControl(c,e,"Rotation (deg)",e.Rotation,"rotation",.025f,.510f,15);
             });
             UpdateControlGroup(p,e,batch,"opacity",UiKey(e.Opacity),c=>{
-                NumericControl(c,e,"Opacity (%)",e.Opacity,"opacity",.025f,.43f,10);
+                NumericControl(c,e,"Opacity (%)",e.Opacity,"opacity",.025f,.440f,10);
             });
             UpdateControlGroup(p,e,batch,"x",UiKey(e.X),c=>{
-                NumericControl(c,e,"Position X",e.X,"x",.025f,.355f,10);
+                NumericControl(c,e,"Position X",e.X,"x",.025f,.370f,10);
             });
             UpdateControlGroup(p,e,batch,"y",UiKey(e.Y),c=>{
-                NumericControl(c,e,"Position Y",e.Y,"y",.025f,.28f,10);
+                NumericControl(c,e,"Position Y",e.Y,"y",.025f,.300f,10);
             });
             UpdateControlGroup(p,e,batch,"flip",UiKey(e.FlipX,e.FlipY),c=>{
                 Btn(c,e,"FLIP H","flip x",.025f,.205f,.083f,.04f,e.FlipX);
@@ -2858,18 +2960,18 @@ namespace Oxide.Plugins
                 Label(c,"Layers are editable until Apply.\nHead and body are applied separately.",.705f,.265f,.27f,.07f,12);
                 if(!e.Remote)
                 {
-                    Btn(c,e,"SAVE","draft save",.705f,.205f,.085f,.043f);
-                    Btn(c,e,"RESUME","draft load",.795f,.205f,.085f,.043f);
-                    Btn(c,e,e.ConfirmDeleteDraft?"CONFIRM":"DEL DRAFT","draft delete",.885f,.205f,.09f,.043f);
+                    Btn(c,e,"SAVE DRAFT","draft save",.705f,.205f,.102f,.043f);
+                    Btn(c,e,"RESUME","draft load",.812f,.205f,.078f,.043f);
+                    Btn(c,e,e.ConfirmDeleteDraft?"CONFIRM":"DEL DRAFT","draft delete",.895f,.205f,.080f,.043f);
                 }
-                if(showNative)Btn(c,e,"NATIVE 3D (SEPARATE)","native",.705f,.15f,.27f,.042f);
+                if(showNative)Btn(c,e,"NATIVE 3D","native",.705f,.15f,.112f,.042f);
             });
-            UpdateControlGroup(p,e,batch,"actions",UiKey(e.HasUndo,e.Redo.Count>0,e.ApplyQueued,e.Busy,e.HasStage),c=>{
-                Btn(c,e,"PREVIEW","preview",.025f,.105f,.125f,.05f);
-                Btn(c,e,"CLEAR AREA","clear",.158f,.105f,.132f,.05f);
-                Btn(c,e,"UNDO","undo",.705f,.105f,.13f,.04f,e.HasUndo);
-                Btn(c,e,"REDO","redo",.845f,.105f,.13f,.04f,e.Redo.Count>0);
-                Btn(c,e,"DISCARD DESIGN","discard",.025f,.045f,.17f,.045f);
+            UpdateControlGroup(p,e,batch,"actions",UiKey(e.HasUndo,e.Redo.Count>0,e.ApplyQueued,e.Busy,e.HasStage,showNative),c=>{
+                Btn(c,e,"CLEAR AREA","clear",.025f,.105f,.265f,.05f);
+                Btn(c,e,"DISCARD DESIGN","discard",.025f,.045f,.265f,.045f);
+                Btn(c,e,"UNDO","undo",showNative ? .822f:.705f,.15f,showNative ? .074f:.13f,.042f,e.HasUndo);
+                Btn(c,e,"REDO","redo",showNative ? .901f:.845f,.15f,showNative ? .074f:.13f,.042f,e.Redo.Count>0);
+                Btn(c,e,"PREVIEW","preview",.705f,.105f,.27f,.04f);
                 Btn(c,e,e.ApplyQueued?"APPLY QUEUED":e.Busy?"WORKING":e.HasStage?"APPLY TATTOO":"APPLY (PREVIEW FIRST)","apply",.70f,.045f,.275f,.05f,e.HasStage&&!e.Busy);
             });
             if(batch.Count>0)SendUi(p,batch);
@@ -2904,8 +3006,8 @@ namespace Oxide.Plugins
             if(e.PickerPending)status+=" | Loading placement controls...";
             if(e.UiStatus==status){uiStatusSkipped++;return;}
             if(e.UiStatus!=null)CuiHelper.DestroyUi(p,"TSA.Status");var c=new CuiElementContainer();
-            c.Add(new CuiLabel{Text={Text=status,FontSize=12,Align=TextAnchor.MiddleLeft,Color="0.88 0.93 0.96 1"},
-                RectTransform={AnchorMin="0.205 0.035",AnchorMax="0.69 0.103"}},EditorRoot,"TSA.Status");
+            c.Add(new CuiLabel{Text={Text=status,FontSize=12,Align=TextAnchor.MiddleLeft,Color=UiMuted},
+                RectTransform={AnchorMin="0.32 0.035",AnchorMax="0.677 0.103"}},EditorRoot,"TSA.Status");
             SendUi(p,c);e.UiStatus=status;
         }
         private static void Group(CuiElementContainer c,string parent,string name)
@@ -2930,8 +3032,8 @@ namespace Oxide.Plugins
         }
         private void AddUrlField(CuiElementContainer c,Editor e)
         {
-            c.Add(new CuiPanel{Image={Color="0.13 0.17 0.21 1"},RectTransform={AnchorMin="0.025 0.785",AnchorMax="0.29 0.828"}},EditorRoot,"TSA.URL");
-            c.Add(new CuiElement {Parent="TSA.URL",Name="TSA.Input",Components={new CuiInputFieldComponent{Text=e.Url,Command=Cmd(e,"url"),CharsLimit=2048,FontSize=13,Align=TextAnchor.MiddleLeft,Color="0.94 0.96 1 1",NeedsKeyboard=true},new CuiRectTransformComponent{AnchorMin="0.02 0",AnchorMax="0.98 1"}}});
+            c.Add(new CuiPanel{Image={Color=UiInput},RectTransform={AnchorMin="0.025 0.785",AnchorMax="0.29 0.828"}},EditorRoot,"TSA.URL");
+            c.Add(new CuiElement {Parent="TSA.URL",Name="TSA.Input",Components={new CuiInputFieldComponent{Text=e.Url,Command=Cmd(e,"url"),CharsLimit=2048,FontSize=13,Align=TextAnchor.MiddleLeft,Color=UiText,NeedsKeyboard=true},new CuiRectTransformComponent{AnchorMin="0.02 0",AnchorMax="0.98 1"}}});
         }
         private void RefreshUrlField(BasePlayer p,Editor e)
         {
@@ -2941,13 +3043,22 @@ namespace Oxide.Plugins
         {
             CancelPickerUi(e);e.UiControlKeys.Clear();e.UiStatus=null;
             CuiHelper.DestroyUi(p,EditorRoot);var c=new CuiElementContainer();
-            c.Add(new CuiPanel { Image={Color="0.075 0.095 0.12 0.98"},RectTransform={AnchorMin="0.025 0.035",AnchorMax="0.975 0.965"},CursorEnabled=true,KeyboardEnabled=true },"Overlay",EditorRoot);
+            c.Add(new CuiPanel { Image={Color=UiBackground},RectTransform={AnchorMin="0.035 0.035",AnchorMax="0.965 0.965"},CursorEnabled=true,KeyboardEnabled=true },"Overlay",EditorRoot);
+            ThemeBackdrop(c,EditorRoot,.035f,.035f,.965f,.965f);
+            ThemeHeader(c,EditorRoot,.889f);
+            ThemeCard(c,EditorRoot,EditorRoot+".Theme.Import",.014f,.637f,.301f,.884f);
+            ThemeCard(c,EditorRoot,EditorRoot+".Theme.Transform",.014f,.193f,.301f,.633f);
+            ThemeCard(c,EditorRoot,EditorRoot+".Theme.LeftActions",.014f,.035f,.301f,.184f);
+            ThemeCard(c,EditorRoot,EditorRoot+".Theme.Body",.310f,.115f,.687f,.884f);
+            ThemeCard(c,EditorRoot,EditorRoot+".Theme.Layers",.694f,.258f,.986f,.884f);
+            ThemeCard(c,EditorRoot,EditorRoot+".Theme.Actions",.694f,.035f,.986f,.253f);
+            ThemePanel(c,EditorRoot,EditorRoot+".Theme.Status",.310f,.035f,.687f,.104f,UiHeader);
             Group(c,EditorRoot,"TSA.Controls");
-            c.Add(new CuiLabel { Text={Text="Made by Snus",FontSize=12,Align=TextAnchor.MiddleRight,Color="0.68 0.75 0.81 1"},RectTransform={AnchorMin="0.76 0.005",AnchorMax="0.975 0.035"} },EditorRoot,"TSA.Credit");
+            c.Add(new CuiLabel { Text={Text="Made by Snus",FontSize=12,Align=TextAnchor.MiddleRight,Color=UiMuted},RectTransform={AnchorMin="0.76 0.005",AnchorMax="0.975 0.035"} },EditorRoot,"TSA.Credit");
             AddUrlField(c,e);e.UiUrlDirty=false;
             // Visual mode renders staged UV data back onto a precomputed mesh view; UV mode shows the atlas.
             int halfWidth=e.Visual!=null?110:RegionIndex(e.Area)==0?112:152;int halfHeight=e.Visual!=null?176:RegionIndex(e.Area)==0?112:76;
-            c.Add(new CuiPanel{Image={Color="0.30 0.32 0.34 1"},RectTransform={AnchorMin="0.497 0.47",AnchorMax="0.497 0.47",OffsetMin=(-halfWidth).ToString(CultureInfo.InvariantCulture)+" "+(-halfHeight).ToString(CultureInfo.InvariantCulture),OffsetMax=halfWidth.ToString(CultureInfo.InvariantCulture)+" "+halfHeight.ToString(CultureInfo.InvariantCulture)}},EditorRoot,"TSA.Preview");
+            c.Add(new CuiPanel{Image={Color=UiCard},RectTransform={AnchorMin="0.497 0.47",AnchorMax="0.497 0.47",OffsetMin=(-halfWidth).ToString(CultureInfo.InvariantCulture)+" "+(-halfHeight).ToString(CultureInfo.InvariantCulture),OffsetMax=halfWidth.ToString(CultureInfo.InvariantCulture)+" "+halfHeight.ToString(CultureInfo.InvariantCulture)}},EditorRoot,"TSA.Preview");
             Group(c,"TSA.Preview","TSA.ImageLayer");Group(c,"TSA.Preview","TSA.OutlineLayer");Group(c,"TSA.Preview","TSA.Picker");
             SendUi(p,c);e.UiOpen=true;e.UiMap=e.Visual;e.UiRegion=RegionIndex(e.Area);e.UiCrc=uint.MaxValue;e.UiOutline=null;e.DragName=null;e.UiZoom=e.Zoom;e.UiZoomX=e.ZoomX;e.UiZoomY=e.ZoomY;
             QueuePickerUi(e);
@@ -2958,7 +3069,7 @@ namespace Oxide.Plugins
             {
                 CuiHelper.DestroyUi(p,"TSA.Image.Content");var c=new CuiElementContainer();Group(c,"TSA.ImageLayer","TSA.Image.Content");
                 if(e.PreviewCrc!=0)c.Add(new CuiElement{Parent="TSA.Image.Content",Name="TSA.Preview.Image",Components={new CuiRawImageComponent{Png=e.PreviewCrc.ToString(CultureInfo.InvariantCulture),Color="1 1 1 1"},new CuiRectTransformComponent{AnchorMin="0 0",AnchorMax="1 1"}}});
-                else c.Add(new CuiLabel{Text={Text=e.BasePreview!=null||e.BasePreviewWanted?"Loading body preview...":"Preview not rendered",FontSize=13,Align=TextAnchor.MiddleCenter,Color="0.9 0.9 0.9 1"},RectTransform={AnchorMin="0 0",AnchorMax="1 1"}},"TSA.Image.Content");
+                else c.Add(new CuiLabel{Text={Text=e.BasePreview!=null||e.BasePreviewWanted?"Loading body preview...":"Preview not rendered",FontSize=13,Align=TextAnchor.MiddleCenter,Color=UiMuted},RectTransform={AnchorMin="0 0",AnchorMax="1 1"}},"TSA.Image.Content");
                 SendUi(p,c);e.UiCrc=e.PreviewCrc;
             }
             string outline=e.Visual!=null?e.VX+":"+e.VY+":"+e.X+":"+e.Y+":"+e.Scale+":"+e.Rotation:e.Area.X+":"+e.Area.Y+":"+e.Area.Width+":"+e.Area.Height;
@@ -2978,7 +3089,7 @@ namespace Oxide.Plugins
             e.DragName="TSA.Drag."+e.Token+"."+(++e.DragRevision);
             var c=new CuiElementContainer();
             c.Add(new CuiElement{Parent="TSA.Preview",Name=e.DragName,Components={
-                new CuiImageComponent{Color="0.16 0.85 0.78 0.85"},
+                new CuiImageComponent{Color=UiMarker},
                 new CuiRectTransformComponent{AnchorMin=A(cx,cy),AnchorMax=A(cx,cy),OffsetMin="-5 -5",OffsetMax="5 5"},
                 new CuiDraggableComponent{LimitToParent=true,ParentLimitIndex=1,DropAnywhere=true,AllowSwapping=false,DragAlpha=0.75f,PositionRPC=CommunityEntity.DraggablePositionSendType.NormalizedParent}
             }});SendUi(p,c);
@@ -2997,7 +3108,7 @@ namespace Oxide.Plugins
         }
         private void Outline(CuiElementContainer c,float l,float b,float r,float t)
         {
-            const string color="0.20 0.94 0.84 0.9";
+            const string color=UiOutline;
             foreach(var edge in new[]{new[]{l,b,r,Math.Min(t,b+.006f)},new[]{l,Math.Max(b,t-.006f),r,t},new[]{l,b,Math.Min(r,l+.004f),t},new[]{Math.Max(l,r-.004f),b,r,t}})
                 c.Add(new CuiPanel{Image={Color=color},RectTransform={AnchorMin=A(edge[0],edge[1]),AnchorMax=A(edge[2],edge[3])}},"TSA.Outline.Content");
         }
@@ -3006,8 +3117,8 @@ namespace Oxide.Plugins
             Label(c,label,x,y,.265f,.025f,12);
             Btn(c,e,"-"+coarse,"step "+key+" -"+coarse,x,y-.035f,.046f,.033f);
             Btn(c,e,"-1","step "+key+" -1",x+.05f,y-.035f,.039f,.033f);
-            c.Add(new CuiPanel{Image={Color="0.12 0.16 0.20 1"},RectTransform={AnchorMin=A(x+.093f,y-.035f),AnchorMax=A(x+.171f,y-.002f)}},"TSA.Controls.Content","TSA.Value."+key);
-            c.Add(new CuiElement{Parent="TSA.Value."+key,Components={new CuiInputFieldComponent{Text=value.ToString(CultureInfo.InvariantCulture),Command=Cmd(e,"value "+key),CharsLimit=7,FontSize=13,Align=TextAnchor.MiddleCenter,Color="0.94 0.96 1 1",NeedsKeyboard=true},new CuiRectTransformComponent{AnchorMin="0 0",AnchorMax="1 1"}}});
+            c.Add(new CuiPanel{Image={Color=UiInput},RectTransform={AnchorMin=A(x+.093f,y-.035f),AnchorMax=A(x+.171f,y-.002f)}},"TSA.Controls.Content","TSA.Value."+key);
+            c.Add(new CuiElement{Parent="TSA.Value."+key,Components={new CuiInputFieldComponent{Text=value.ToString(CultureInfo.InvariantCulture),Command=Cmd(e,"value "+key),CharsLimit=7,FontSize=13,Align=TextAnchor.MiddleCenter,Color=UiText,NeedsKeyboard=true},new CuiRectTransformComponent{AnchorMin="0 0",AnchorMax="1 1"}}});
             Btn(c,e,"+1","step "+key+" 1",x+.175f,y-.035f,.039f,.033f);
             Btn(c,e,"+"+coarse,"step "+key+" "+coarse,x+.218f,y-.035f,.047f,.033f);
         }
@@ -3782,13 +3893,13 @@ namespace Oxide.Plugins
         }
         private void LibraryLabel(CuiElementContainer c,string text,float x,float y,float w,float h,int size=14)
         {
-            c.Add(new CuiLabel{Text={Text=text,FontSize=size,Align=TextAnchor.MiddleLeft,Color="0.87 0.91 0.95 1"},
+            c.Add(new CuiLabel{Text={Text=text,FontSize=size,Align=TextAnchor.MiddleLeft,Color=ThemeSection(text)?UiAccent:size<=12?UiMuted:UiText},
                 RectTransform={AnchorMin=A(x,y),AnchorMax=A(x+w,y+h)}},LibraryRoot);
         }
         private void LibraryButton(CuiElementContainer c,LibraryUi ui,string label,string cmd,float x,float y,float w,float h,bool danger=false,bool active=false)
         {
-            c.Add(new CuiButton{Button={Color=danger?"0.53 0.22 0.20 1":active?"0.16 0.42 0.45 1":"0.18 0.31 0.36 1",
-                Command="tsa.library "+ui.Token+" "+cmd},Text={Text=label,FontSize=13,Align=TextAnchor.MiddleCenter},
+            c.Add(new CuiButton{Button={Color=LibraryButtonColor(cmd,danger,active),
+                Command="tsa.library "+ui.Token+" "+cmd},Text={Text=label,FontSize=13,Align=TextAnchor.MiddleCenter,Color=UiText},
                 RectTransform={AnchorMin=A(x,y),AnchorMax=A(x+w,y+h)}},LibraryRoot);
         }
         private void DrawLibrary(LibraryUi ui)
@@ -3798,8 +3909,14 @@ namespace Oxide.Plugins
             if(ui.Preview!=null){DrawLibraryPreview(ui);return;}
             ui.Token=Guid.NewGuid().ToString("N");
             var c=new CuiElementContainer();
-            c.Add(new CuiPanel{Image={Color="0.075 0.095 0.12 0.98"},RectTransform={AnchorMin="0.07 0.07",AnchorMax="0.93 0.93"},CursorEnabled=true,KeyboardEnabled=true},"Overlay",LibraryRoot);
-            LibraryLabel(c,ui.Admin?"TATTOO SIGN ARTIST / LIBRARY MODERATION":"TATTOO SIGN ARTIST / TATTOO LIBRARY",.035f,.925f,.75f,.05f,20);
+            c.Add(new CuiPanel{Image={Color=UiBackground},RectTransform={AnchorMin="0.07 0.07",AnchorMax="0.93 0.93"},CursorEnabled=true,KeyboardEnabled=true},"Overlay",LibraryRoot);
+            ThemeBackdrop(c,LibraryRoot,.07f,.07f,.93f,.93f);
+            ThemeHeader(c,LibraryRoot,.914f);
+            ThemePanel(c,LibraryRoot,LibraryRoot+".Theme.Summary",.020f,.857f,.980f,.905f,UiHeader);
+            ThemeCard(c,LibraryRoot,LibraryRoot+".Theme.Designs",.020f,.072f,.370f,.852f);
+            ThemeCard(c,LibraryRoot,LibraryRoot+".Theme.Versions",.375f,.273f,.980f,.852f);
+            ThemeCard(c,LibraryRoot,LibraryRoot+".Theme.Recovery",.375f,.070f,.980f,.265f);
+            LibraryLabel(c,ThemeTitle(ui.Admin?"LIBRARY MODERATION":"TATTOO LIBRARY"),.035f,.925f,ui.Admin ? .65f : .78f,.05f,20);
             LibraryButton(c,ui,"CLOSE","close",.86f,.925f,.105f,.045f);
             if(ui.Admin)LibraryButton(c,ui,"MODERATION","moderation",.70f,.925f,.15f,.045f);
             try
@@ -3815,35 +3932,42 @@ namespace Oxide.Plugins
                     var d=data.Designs[ui.Page*7+i];
                     LibraryButton(c,ui,d.Name+"   ("+d.Versions.Count+")","select "+d.Id,.035f,.74f-i*.07f,.32f,.06f,false,d==selected);
                 }
-                LibraryButton(c,ui,"<","prev",.035f,.245f,.09f,.045f);
-                LibraryLabel(c,(ui.Page+1)+" / "+(pageMax+1),.14f,.245f,.10f,.045f);
-                LibraryButton(c,ui,">","next",.265f,.245f,.09f,.045f);
+                if(pageMax>0)
+                {
+                    LibraryButton(c,ui,"<","prev",.035f,.245f,.09f,.045f);
+                    LibraryLabel(c,(ui.Page+1)+" / "+(pageMax+1),.14f,.245f,.10f,.045f);
+                    LibraryButton(c,ui,">","next",.265f,.245f,.09f,.045f);
+                }
                 if(!ui.Admin)
                 {
                     LibraryLabel(c,"NEW DESIGN NAME (press Enter)",.035f,.19f,.32f,.035f,12);
-                    c.Add(new CuiPanel{Image={Color="0.12 0.17 0.21 1"},RectTransform={AnchorMin=A(.035f,.14f),AnchorMax=A(.355f,.185f)}},LibraryRoot,"TSA.Library.Name");
-                    c.Add(new CuiElement{Parent="TSA.Library.Name",Components={new CuiInputFieldComponent{Text=ui.Name,Command="tsa.library "+ui.Token+" name",CharsLimit=40,FontSize=13,Align=TextAnchor.MiddleLeft,Color="0.94 0.96 1 1",NeedsKeyboard=true},new CuiRectTransformComponent{AnchorMin="0.02 0",AnchorMax="0.98 1"}}});
+                    c.Add(new CuiPanel{Image={Color=UiInput},RectTransform={AnchorMin=A(.035f,.14f),AnchorMax=A(.355f,.185f)}},LibraryRoot,"TSA.Library.Name");
+                    c.Add(new CuiElement{Parent="TSA.Library.Name",Components={new CuiInputFieldComponent{Text=ui.Name,Command="tsa.library "+ui.Token+" name",CharsLimit=40,FontSize=13,Align=TextAnchor.MiddleLeft,Color=UiText,NeedsKeyboard=true},new CuiRectTransformComponent{AnchorMin="0.02 0",AnchorMax="0.98 1"}}});
                     LibraryButton(c,ui,"SAVE CURRENT TATTOOS","save",.035f,.085f,.32f,.045f,false,true);
                 }
                 LibraryLabel(c,"02   VERSION HISTORY",.385f,.81f,.58f,.04f,15);
                 if(selected!=null)
                 {
-                    LibraryLabel(c,selected.Name,.385f,.755f,.45f,.04f,17);
+                    LibraryLabel(c,selected.Name,.385f,.755f,.40f,.04f,17);
                     LibraryButton(c,ui,"DELETE DESIGN","deleteall "+selected.Id,.795f,.755f,.17f,.045f,true);
                     int vMax=Math.Max(0,(selected.Versions.Count-1)/5);ui.VersionPage=Math.Max(0,Math.Min(vMax,ui.VersionPage));
                     for(int i=0;i<5&&ui.VersionPage*5+i<selected.Versions.Count;i++)
                     {
-                        var v=selected.Versions[selected.Versions.Count-1-ui.VersionPage*5-i];float y=.685f-i*.075f;
-                        LibraryLabel(c,"v"+v.Number+(v==selected.Versions[selected.Versions.Count-1]?"  LATEST":""),.385f,y+.015f,.24f,.03f,12);
-                        LibraryLabel(c,new DateTime(v.Ticks,DateTimeKind.Utc).ToString("yyyy-MM-dd HH:mm")+" UTC",.385f,y-.006f,.24f,.025f,11);
-                        LibraryLabel(c,"Head: "+(v.HasHead?"Yes":"No")+"   Body: "+(v.HasBody?"Yes":"No"),.385f,y-.029f,.24f,.027f,11);
+                        var v=selected.Versions[selected.Versions.Count-1-ui.VersionPage*5-i];float y=.685f-i*.080f;
+                        ThemePanel(c,LibraryRoot,LibraryRoot+".Theme.Version."+i,.380f,y-.028f,.975f,y+.049f,UiHeader);
+                        LibraryLabel(c,"v"+v.Number+(v==selected.Versions[selected.Versions.Count-1]?"  <color=#FA6345>LATEST</color>":""),.385f,y+.017f,.24f,.027f,12);
+                        LibraryLabel(c,new DateTime(v.Ticks,DateTimeKind.Utc).ToString("yyyy-MM-dd HH:mm")+" UTC",.385f,y-.005f,.24f,.022f,11);
+                        LibraryLabel(c,"Head: "+(v.HasHead?"Yes":"No")+"   Body: "+(v.HasBody?"Yes":"No"),.385f,y-.028f,.24f,.023f,11);
                         LibraryButton(c,ui,"PREVIEW","preview "+selected.Id+" "+v.Number,ui.Admin ? .745f : .635f,y,.105f,.05f,false,true);
                         if(!ui.Admin)LibraryButton(c,ui,"WEAR","wear "+selected.Id+" "+v.Number,.745f,y,.105f,.05f,false,true);
                         LibraryButton(c,ui,"DELETE","delete "+selected.Id+" "+v.Number,.86f,y,.105f,.05f,true);
                     }
-                    LibraryButton(c,ui,"<","vprev",.385f,.285f,.085f,.04f);
-                    LibraryLabel(c,(ui.VersionPage+1)+" / "+(vMax+1),.49f,.285f,.11f,.04f);
-                    LibraryButton(c,ui,">","vnext",.61f,.285f,.085f,.04f);
+                    if(vMax>0)
+                    {
+                        LibraryButton(c,ui,"<","vprev",.385f,.285f,.085f,.04f);
+                        LibraryLabel(c,(ui.VersionPage+1)+" / "+(vMax+1),.49f,.285f,.11f,.04f);
+                        LibraryButton(c,ui,">","vnext",.61f,.285f,.085f,.04f);
+                    }
                     if(!ui.Admin)LibraryButton(c,ui,"SAVE NEW VERSION","version "+selected.Id,.715f,.285f,.25f,.045f,false,true);
                 }
                 else LibraryLabel(c,"Save a finished tattoo to begin your collection.",.385f,.70f,.58f,.07f,14);
@@ -4463,8 +4587,14 @@ namespace Oxide.Plugins
             var p=ui.Actor;var v=ui.Preview;if(v==null)return;
             ui.Token=Guid.NewGuid().ToString("N");
             var c=new CuiElementContainer();
-            c.Add(new CuiPanel{Image={Color="0.075 0.095 0.12 0.98"},RectTransform={AnchorMin="0.07 0.07",AnchorMax="0.93 0.93"},CursorEnabled=true,KeyboardEnabled=true},"Overlay",LibraryRoot);
-            LibraryLabel(c,ui.Admin?"TATTOO SIGN ARTIST / SAVED DESIGN INSPECTION":"TATTOO SIGN ARTIST / DESIGN PREVIEW",.035f,.925f,.78f,.05f,20);
+            c.Add(new CuiPanel{Image={Color=UiBackground},RectTransform={AnchorMin="0.07 0.07",AnchorMax="0.93 0.93"},CursorEnabled=true,KeyboardEnabled=true},"Overlay",LibraryRoot);
+            ThemeBackdrop(c,LibraryRoot,.07f,.07f,.93f,.93f);
+            ThemeHeader(c,LibraryRoot,.914f);
+            ThemePanel(c,LibraryRoot,LibraryRoot+".Theme.Summary",.020f,.857f,.980f,.905f,UiHeader);
+            ThemeCard(c,LibraryRoot,LibraryRoot+".Theme.Views",.020f,.100f,.290f,.855f);
+            ThemeCard(c,LibraryRoot,LibraryRoot+".Theme.Model",.300f,.100f,.700f,.855f);
+            ThemeCard(c,LibraryRoot,LibraryRoot+".Theme.Inspection",.715f,.100f,.980f,.855f);
+            LibraryLabel(c,ThemeTitle(ui.Admin?"SAVED DESIGN INSPECTION":"DESIGN PREVIEW"),.035f,.925f,.78f,.05f,20);
             LibraryButton(c,ui,"CLOSE","close",.86f,.925f,.105f,.045f);
             LibraryLabel(c,(ui.Admin?"TARGET: "+ui.Target+"   |   ":"")+v.Name+(v.Version==0?"":" / v"+v.Version),.035f,.87f,.92f,.04f,15);
             LibraryButton(c,ui,"BACK TO LIBRARY","previewback",.035f,.79f,.24f,.05f);
@@ -4476,13 +4606,13 @@ namespace Oxide.Plugins
             LibraryButton(c,ui,"BACK","previewside back",.16f,.50f,.115f,.05f,false,v.Side=="back");
             LibraryButton(c,ui,"SIDE A","previewside side-a",.035f,.44f,.115f,.05f,false,v.Side=="side-a");
             LibraryButton(c,ui,"SIDE B","previewside side-b",.16f,.44f,.115f,.05f,false,v.Side=="side-b");
-            LibraryLabel(c,"03   INSPECTION",.73f,.71f,.23f,.04f,15);
+            LibraryLabel(c,"03   INSPECTION",.73f,.79f,.23f,.04f,15);
             LibraryLabel(c,"Saved head and body textures",.73f,.64f,.235f,.05f,13);
             LibraryLabel(c,"Read-only mannequin preview.\nThe player's appearance is unchanged.",.73f,.50f,.235f,.12f,13);
             LibraryLabel(c,ui.Admin?"Back to Library to delete or review saved versions.":"Back to Library to wear or manage this design.",.73f,.35f,.235f,.12f,13);
-            c.Add(new CuiPanel{Image={Color="0.10 0.13 0.16 1"},RectTransform={AnchorMin="0.5 0.48",AnchorMax="0.5 0.48",OffsetMin="-140 -224",OffsetMax="140 224"}},LibraryRoot,"TSA.Library.Inspect.Image");
+            c.Add(new CuiPanel{Image={Color=UiCard},RectTransform={AnchorMin="0.5 0.48",AnchorMax="0.5 0.48",OffsetMin="-135 -216",OffsetMax="135 216"}},LibraryRoot,"TSA.Library.Inspect.Image");
             if(v.Crc!=0)c.Add(new CuiElement{Parent="TSA.Library.Inspect.Image",Components={new CuiRawImageComponent{Png=v.Crc.ToString(CultureInfo.InvariantCulture),Color="1 1 1 1"},new CuiRectTransformComponent{AnchorMin="0 0",AnchorMax="1 1"}}});
-            else c.Add(new CuiLabel{Text={Text=v.Failed?"Preview unavailable":"Loading saved design...",FontSize=15,Align=TextAnchor.MiddleCenter,Color="0.9 0.9 0.9 1"},RectTransform={AnchorMin="0 0",AnchorMax="1 1"}},"TSA.Library.Inspect.Image");
+            else c.Add(new CuiLabel{Text={Text=v.Failed?"Preview unavailable":"Loading saved design...",FontSize=15,Align=TextAnchor.MiddleCenter,Color=UiMuted},RectTransform={AnchorMin="0 0",AnchorMax="1 1"}},"TSA.Library.Inspect.Image");
             LibraryLabel(c,v.Message,.035f,.025f,.80f,.05f,13);
             LibraryLabel(c,"Made by Snus",.85f,.015f,.13f,.03f,12);
             CuiHelper.DestroyUi(p,LibraryRoot);SendUi(p,c);
