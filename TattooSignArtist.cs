@@ -15,7 +15,7 @@ using UnityEngine.Networking;
 
 namespace Oxide.Plugins
 {
-    [Info("TattooSignArtist", "Snus", "0.9.8")]
+    [Info("TattooSignArtist", "Snus", "0.9.7")]
     [Description("Native Rust tattoo importer with indexed visual placement, incremental CUI, worker PNG encoding and undo/redo.")]
     public class TattooSignArtist : RustPlugin
     {
@@ -1322,7 +1322,7 @@ namespace Oxide.Plugins
             }
             if (mode == "status" || mode == "debug")
             {
-                SendReply(p, "v0.9.8; resize=" + settings.ResizeMode + "; background=" + settings.BackgroundColor + "; auto-resize=" + settings.AutoResizeImages + "; active imports: " + jobs.Count + "/" + settings.MaxConcurrentImports + "; yours: " + jobs.ContainsKey(p.userID) + "; head CRC: " + p.tattooHeadCrc + "; body CRC: " + p.tattooBodyCrc);
+                SendReply(p, "v0.9.7; resize=" + settings.ResizeMode + "; background=" + settings.BackgroundColor + "; auto-resize=" + settings.AutoResizeImages + "; active imports: " + jobs.Count + "/" + settings.MaxConcurrentImports + "; yours: " + jobs.ContainsKey(p.userID) + "; head CRC: " + p.tattooHeadCrc + "; body CRC: " + p.tattooBodyCrc);
                 if (mode == "debug")
                     Puts("Native API: " + typeof(BasePlayer).Assembly.FullName + "; player=" + p.UserIDString + "; head CRC=" + p.tattooHeadCrc + "; body CRC=" + p.tattooBodyCrc + "; tattoo editor=" + p.HasTattooArtist());
                 return;
@@ -3166,11 +3166,9 @@ namespace Oxide.Plugins
                 NumericControl(c,e,"Position Y",e.Y,"y",.025f,.300f,10);
             });
             UpdateControlGroup(p,e,batch,"flip",UiKey(e.FlipX,e.FlipY),c=>{
-                Btn(c,e,"L","step rotation -90",.025f,.205f,.083f,.04f);
-                Btn(c,e,"R","step rotation 90",.115f,.205f,.085f,.04f);
+                Btn(c,e,"FLIP H","flip x",.025f,.205f,.083f,.04f,e.FlipX);
+                Btn(c,e,"FLIP V","flip y",.115f,.205f,.085f,.04f,e.FlipY);
                 Btn(c,e,"RESET","reset",.207f,.205f,.083f,.04f);
-                Btn(c,e,"MIRROR X","flip x",.025f,.157f,.13f,.04f,e.FlipX);
-                Btn(c,e,"MIRROR Y","flip y",.16f,.157f,.13f,.04f,e.FlipY);
             });
             var names=new List<string>();
             if(e.Visual==null)
