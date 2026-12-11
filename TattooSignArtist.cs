@@ -15,7 +15,7 @@ using UnityEngine.Networking;
 
 namespace Oxide.Plugins
 {
-    [Info("TattooSignArtist", "Snus", "0.9.7")]
+    [Info("TattooSignArtist", "Snus", "0.9.8")]
     [Description("Native Rust tattoo importer with indexed visual placement, incremental CUI, worker PNG encoding and undo/redo.")]
     public class TattooSignArtist : RustPlugin
     {
@@ -73,10 +73,20 @@ namespace Oxide.Plugins
             public void ReleaseBuffer() { buffer.Dispose(); }
         }
 
+        private sealed class ChatSettings
+        {
+            public bool Enabled = true;
+            public string Prefix = "[TattooSignArtist]";
+            public string PrefixColor = "#DB8458";
+            public string MessageColor = "#FFFFFF";
+            public string IconSteamID = "76561198591419444";
+        }
+
         private class Settings
         {
             // False: Rust admins have a personal-use exemption. True: everyone needs use permission.
             public bool RequirePermissionForAdmins = false;
+            public ChatSettings Chat = new ChatSettings();
             public int MaxDownloadBytes = 12582912;
             public int MaxImageDimension = 4096;
             public int TimeoutSeconds = 25;
@@ -131,6 +141,47 @@ namespace Oxide.Plugins
             public List<string> AllowedHosts = new List<string> { "i.imgur.com", "cdn.discordapp.com", "media.discordapp.net", "raw.githubusercontent.com" };
         }
 
+        private ulong chatIconId;
+        private string chatPrefix, chatMessageOpen;
+
+        private static string ValidChatColor(string value,string fallback)
+        {
+            if(value==null)return fallback;
+            value=value.Trim();
+            if(value.Length!=7||value[0]!='#')return fallback;
+            for(int i=1;i<value.Length;i++)if(!Uri.IsHexDigit(value[i]))return fallback;
+            return value.ToUpperInvariant();
+        }
+        private void ConfigureChat()
+        {
+            if(settings.Chat==null)settings.Chat=new ChatSettings();
+            var c=settings.Chat;
+            string prefix=(c.Prefix??"[TattooSignArtist]").Replace("<","").Replace(">","").Replace("\r"," ").Replace("\n"," ").Trim();
+            if(prefix.Length>64)prefix=prefix.Substring(0,64);
+            c.Prefix=prefix;
+            c.PrefixColor=ValidChatColor(c.PrefixColor,"#DB8458");
+            c.MessageColor=ValidChatColor(c.MessageColor,"#FFFFFF");
+            ulong id;
+            const ulong steamBase=76561197960265728UL;
+            if(!ulong.TryParse(c.IconSteamID,NumberStyles.None,CultureInfo.InvariantCulture,out id)||
+                (id!=0&&(id<=steamBase||id>steamBase+uint.MaxValue)))id=0;
+            chatIconId=id;
+            c.IconSteamID=id.ToString(CultureInfo.InvariantCulture);
+            chatPrefix=prefix.Length==0?null:"<color="+c.PrefixColor+">"+prefix+"</color>";
+            chatMessageOpen="<color="+c.MessageColor+">";
+        }
+        private void ChatReply(BasePlayer player,string message)
+        {
+            if(player==null||!player.IsConnected||string.IsNullOrEmpty(message))return;
+            if(settings==null||settings.Chat==null||!settings.Chat.Enabled)
+            {
+                SendReply(player,message);
+                return;
+            }
+            // Use the Oxide player library to preserve native chat and OnMessagePlayer hooks.
+            Player.Reply(player,chatMessageOpen+message+"</color>",chatPrefix,chatIconId);
+        }
+
         protected override void LoadDefaultConfig() { Config.WriteObject(new Settings(), true); }
 
         private void Init()
@@ -144,6 +195,7 @@ namespace Oxide.Plugins
                 PrintError("Invalid config: " + ex.Message);
             }
 
+            ConfigureChat();
             settings.MaxDownloadBytes = Math.Max(1024, Math.Min(settings.MaxDownloadBytes, 16777216));
             settings.MaxImageDimension = Math.Max(64, Math.Min(settings.MaxImageDimension, 8192));
             settings.TimeoutSeconds = Math.Max(5, Math.Min(settings.TimeoutSeconds, 60));
@@ -402,14 +454,14 @@ namespace Oxide.Plugins
         private long managedDecodeCount,managedDecodeFallback,managedDecodeTicks,baseCaptureOps,basePublishTicks,basePublishMax;
         private void ReportLatency(BasePlayer p)
         {
-            SendReply(p,"Managed preview PNG enabled: "+settings.EnableManagedPreviewPng+"; decoded/fallback: "+Interlocked.Read(ref managedDecodeCount)+"/"+Interlocked.Read(ref managedDecodeFallback)+"; worker decode ms: "+Ms(Interlocked.Read(ref managedDecodeTicks))+"; base capture steps: "+baseCaptureOps+"; base publish total/max ms: "+Ms(basePublishTicks)+"/"+Ms(basePublishMax));
-            SendReply(p,"Latency buckets <1/1-3.99/4-9.99/10-24.99/25-49.99/50-99.99/100+ ms: view "+string.Join("/",viewLatency)+"; base capture "+string.Join("/",baseCaptureLatency)+"; base publish "+string.Join("/",basePublishLatency)+"; library Unity fallback "+string.Join("/",libraryFallbackLatency));
-            SendReply(p,"Render capture/fallback/publish max ms: "+Ms(renderCaptureMax)+"/"+Ms(renderFallbackMax)+"/"+Ms(renderPublishMax)+"; buckets capture "+string.Join("/",renderCaptureLatency)+"; fallback "+string.Join("/",renderFallbackLatency)+"; publish "+string.Join("/",renderPublishLatency));
+            ChatReply(p,"Managed preview PNG enabled: "+settings.EnableManagedPreviewPng+"; decoded/fallback: "+Interlocked.Read(ref managedDecodeCount)+"/"+Interlocked.Read(ref managedDecodeFallback)+"; worker decode ms: "+Ms(Interlocked.Read(ref managedDecodeTicks))+"; base capture steps: "+baseCaptureOps+"; base publish total/max ms: "+Ms(basePublishTicks)+"/"+Ms(basePublishMax));
+            ChatReply(p,"Latency buckets <1/1-3.99/4-9.99/10-24.99/25-49.99/50-99.99/100+ ms: view "+string.Join("/",viewLatency)+"; base capture "+string.Join("/",baseCaptureLatency)+"; base publish "+string.Join("/",basePublishLatency)+"; library Unity fallback "+string.Join("/",libraryFallbackLatency));
+            ChatReply(p,"Render capture/fallback/publish max ms: "+Ms(renderCaptureMax)+"/"+Ms(renderFallbackMax)+"/"+Ms(renderPublishMax)+"; buckets capture "+string.Join("/",renderCaptureLatency)+"; fallback "+string.Join("/",renderFallbackLatency)+"; publish "+string.Join("/",renderPublishLatency));
             if(workPumps!=null)
             {
                 var details=new System.Text.StringBuilder();
                 foreach(var pump in workPumps)if(pump.Calls!=0){if(details.Length>0)details.Append(" | ");details.Append(pump.Name).Append(' ').Append(string.Join("/",pump.Latency)).Append(" (max ").Append(Ms(pump.MaxTicks)).Append(" ms)");}
-                if(details.Length>0)SendReply(p,"Pump latency buckets: "+details);
+                if(details.Length>0)ChatReply(p,"Pump latency buckets: "+details);
             }
         }
         private static long AddPayload(HashSet<Array> seen,Array data,int stride)
@@ -425,12 +477,12 @@ namespace Oxide.Plugins
                 if(detail.Length>0)detail.Append(" | ");
                 detail.Append(pump.Name).Append(':').Append(pump.Calls).Append(pump.Handle!=null?"*":"");
             }
-            SendReply(p,"Work pumps active: "+active+"/10; callbacks: "+calls+"; no-work callbacks: "+empty+"; errors: "+failures+"; starts/stops: "+starts+"/"+stops+"; total/max ms: "+Ms(ticks)+"/"+Ms(max)+"; uptime s: "+((Stopwatch.GetTimestamp()-pumpStartedAt)/(double)Stopwatch.Frequency).ToString("0.0",CultureInfo.InvariantCulture));
-            SendReply(p,"Pump calls (* armed): "+detail);
+            ChatReply(p,"Work pumps active: "+active+"/10; callbacks: "+calls+"; no-work callbacks: "+empty+"; errors: "+failures+"; starts/stops: "+starts+"/"+stops+"; total/max ms: "+Ms(ticks)+"/"+Ms(max)+"; uptime s: "+((Stopwatch.GetTimestamp()-pumpStartedAt)/(double)Stopwatch.Frequency).ToString("0.0",CultureInfo.InvariantCulture));
+            ChatReply(p,"Pump calls (* armed): "+detail);
             int queued=0;foreach(var work in libraryIo.Values)if(work.Task==null)queued++;
-            SendReply(p,"Capacity current/peak/limit: editors "+editors.Count+"/"+peakEditors+"/"+settings.MaxOpenEditors+"; native "+nativeSessions.Count+"/"+peakNative+"/"+settings.MaxNativeSessions+"; libraries "+libraryUis.Count+"/"+peakLibraries+"/"+settings.MaxOpenLibraries+"; inspections "+activeLibraryPreviews.Count+"/"+peakInspections+"/"+Math.Min(settings.MaxLibraryPreviews,settings.MaxOpenEditors)+"; rejected "+admissionRejected);
-            SendReply(p,"Pump soft budget: "+settings.MainThreadPumpBudgetMs+" ms/frame; deferred "+budgetDeferred+"; over-budget operations "+budgetOverruns+"; max charged frame "+Ms(budgetMaxFrame)+" ms; waiting pumps "+budgetWait.Count+"; session reservation "+SessionReservation(editors.Count,activeLibraryPreviews.Count)+"/"+settings.SessionReservationMiB+" MiB (estimate, not RAM cap)");
-            SendReply(p,"Library queue waiting/total/peak/limit: "+queued+"/"+libraryIo.Count+"/"+peakLibraryQueue+"/"+settings.MaxPendingLibraryOperations+"; starts "+libraryQueuedStarts+"; expired "+libraryQueueExpired+"; wait max "+Ms(libraryQueueWaitMax)+" ms; wait buckets 0-99/100-499/500-999/1000-4999/5000+ ms: "+string.Join("/",libraryWaitBuckets));
+            ChatReply(p,"Capacity current/peak/limit: editors "+editors.Count+"/"+peakEditors+"/"+settings.MaxOpenEditors+"; native "+nativeSessions.Count+"/"+peakNative+"/"+settings.MaxNativeSessions+"; libraries "+libraryUis.Count+"/"+peakLibraries+"/"+settings.MaxOpenLibraries+"; inspections "+activeLibraryPreviews.Count+"/"+peakInspections+"/"+Math.Min(settings.MaxLibraryPreviews,settings.MaxOpenEditors)+"; rejected "+admissionRejected);
+            ChatReply(p,"Pump soft budget: "+settings.MainThreadPumpBudgetMs+" ms/frame; deferred "+budgetDeferred+"; over-budget operations "+budgetOverruns+"; max charged frame "+Ms(budgetMaxFrame)+" ms; waiting pumps "+budgetWait.Count+"; session reservation "+SessionReservation(editors.Count,activeLibraryPreviews.Count)+"/"+settings.SessionReservationMiB+" MiB (estimate, not RAM cap)");
+            ChatReply(p,"Library queue waiting/total/peak/limit: "+queued+"/"+libraryIo.Count+"/"+peakLibraryQueue+"/"+settings.MaxPendingLibraryOperations+"; starts "+libraryQueuedStarts+"; expired "+libraryQueueExpired+"; wait max "+Ms(libraryQueueWaitMax)+" ms; wait buckets 0-99/100-499/500-999/1000-4999/5000+ ms: "+string.Join("/",libraryWaitBuckets));
             // Estimate known retained managed payloads, not process RSS or a GC heap snapshot.
             // Count shared arrays/maps only once. Active worker-only references, object
             // overhead and Unity/FileStorage native allocations are deliberately excluded.
@@ -454,8 +506,8 @@ namespace Oxide.Plugins
                 if(v.Pair!=null)inspectBytes+=AddPayload(arrays,v.Pair.Head,1)+AddPayload(arrays,v.Pair.Body,1);
             }
             foreach(var work in libraryIo.Values)if(work.Captured!=null)ioBytes+=AddPayload(arrays,work.Captured.Head,1)+AddPayload(arrays,work.Captured.Body,1);
-            SendReply(p,"Known retained payload estimate (MiB): maps "+MiB(cached)+"; extra editor maps "+MiB(extraMaps)+"; blank textures "+MiB(blanks)+"; editor arrays "+MiB(editorBytes)+"; inspection arrays "+MiB(inspectBytes)+"; queued I/O captures "+MiB(ioBytes)+"; library PNG cache "+MiB(libraryCacheBytes)+"; total "+MiB(cached+extraMaps+blanks+editorBytes+inspectBytes+ioBytes+libraryCacheBytes)+". Excludes worker-only/native allocations and object overhead.");
-            SendReply(p,"Server-wide managed heap estimate (not plugin RAM): "+MiB(GC.GetTotalMemory(false))+" MiB; native sessions: "+nativeSessions.Count+"; moderation screens: "+moderationUi.Count+"; import/library cooldown entries: "+cooldown.Count+"/"+libraryActionCooldown.Count);
+            ChatReply(p,"Known retained payload estimate (MiB): maps "+MiB(cached)+"; extra editor maps "+MiB(extraMaps)+"; blank textures "+MiB(blanks)+"; editor arrays "+MiB(editorBytes)+"; inspection arrays "+MiB(inspectBytes)+"; queued I/O captures "+MiB(ioBytes)+"; library PNG cache "+MiB(libraryCacheBytes)+"; total "+MiB(cached+extraMaps+blanks+editorBytes+inspectBytes+ioBytes+libraryCacheBytes)+". Excludes worker-only/native allocations and object overhead.");
+            ChatReply(p,"Server-wide managed heap estimate (not plugin RAM): "+MiB(GC.GetTotalMemory(false))+" MiB; native sessions: "+nativeSessions.Count+"; moderation screens: "+moderationUi.Count+"; import/library cooldown entries: "+cooldown.Count+"/"+libraryActionCooldown.Count);
         }
         private static string MiB(long bytes){return (bytes/1048576.0).ToString("0.00",CultureInfo.InvariantCulture);}
 
@@ -511,7 +563,7 @@ namespace Oxide.Plugins
         private void AdminReply(BasePlayer actor,string message)
         {
             if(ReferenceEquals(actor,null)){if(consoleModerationReply!=null)consoleModerationReply(message);else Puts(message);return;}
-            if(actor!=null&&actor.IsConnected)SendReply(actor,message);
+            if(actor!=null&&actor.IsConnected)ChatReply(actor,message);
         }
         private static string ActorId(BasePlayer actor)
         {return ReferenceEquals(actor,null)?"server-console":actor!=null?actor.UserIDString:"disconnected";}
@@ -562,40 +614,40 @@ namespace Oxide.Plugins
         private void StartNativeEditor(BasePlayer actor,BasePlayer target,bool remote,Editor source=null)
         {
             if(actor==null||!actor.IsConnected||stopping)return;
-            if(!settings.EnableNative3D){SendReply(actor,"Experimental Native 3D mode is disabled in the server configuration.");return;}
+            if(!settings.EnableNative3D){ChatReply(actor,"Experimental Native 3D mode is disabled in the server configuration.");return;}
             if(remote)
             {
-                if(!CanModerate(actor)){SendReply(actor,"Tattoo moderation requires "+AdminPerm+".");return;}
+                if(!CanModerate(actor)){ChatReply(actor,"Tattoo moderation requires "+AdminPerm+".");return;}
             }
             else if(!NativePermission(actor))
             {
-                SendReply(actor,ImportBanned(actor.userID)?"TattooSignArtist: personal native sessions are restricted.":"Native tattoo editing requires "+NativePerm+".");return;
+                ChatReply(actor,ImportBanned(actor.userID)?"TattooSignArtist: personal native sessions are restricted.":"Native tattoo editing requires "+NativePerm+".");return;
             }
             if(!remote&&target!=actor)return;
             if(!TargetReady(target)||actor.IsDead()||actor.IsWounded()||actor.HasTattooArtist()||NativeBusy(actor.userID))
-            {SendReply(actor,"Native 3D unavailable: both players must be alive and outside other tattoo sessions.");return;}
+            {ChatReply(actor,"Native 3D unavailable: both players must be alive and outside other tattoo sessions.");return;}
             if(remote&&Vector3.Distance(actor.transform.position,target.transform.position)>2.5f)
-            {SendReply(actor,"Stand within 2.5 metres of the target before opening Native 3D.");return;}
+            {ChatReply(actor,"Stand within 2.5 metres of the target before opening Native 3D.");return;}
             if(RemoteLocked(target.userID,source)||RemoteLocked(actor.userID,source))
-            {SendReply(actor,"Another moderator is editing one of these players.");return;}
+            {ChatReply(actor,"Another moderator is editing one of these players.");return;}
             if(jobs.ContainsKey(actor.userID)||jobs.ContainsKey(target.userID))
-            {SendReply(actor,"Finish or cancel the active plugin import first.");return;}
+            {ChatReply(actor,"Finish or cancel the active plugin import first.");return;}
             foreach(var job in jobs.Values)
-                if(job.Admin&&job.Actor==actor){SendReply(actor,"Finish the active moderation import first.");return;}
+                if(job.Admin&&job.Actor==actor){ChatReply(actor,"Finish the active moderation import first.");return;}
             // An artist can also be in a native session opened outside this plugin.
             foreach(var player in ModerationPlayers())
-                if(player.TattooArtist==actor){SendReply(actor,"Close the existing native tattoo session first.");return;}
+                if(player.TattooArtist==actor){ChatReply(actor,"Close the existing native tattoo session first.");return;}
             Editor open;
             if(editors.TryGetValue(actor.userID,out open))
             {
                 if((open.Remote&&open.Target!=target)||open.Busy||open.HasStage||open.RenderJob!=null
                     ||open.PendingRender||open.PreviewTimer!=null||HasUnsaved(open))
-                {SendReply(actor,"Apply or close the pending placement editor first. Native 3D starts a separate session.");return;}
+                {ChatReply(actor,"Apply or close the pending placement editor first. Native 3D starts a separate session.");return;}
             }
             if(target!=actor&&editors.ContainsKey(target.userID))
-            {SendReply(actor,"The target has an open plugin editor. Ask them to close it, or use admin cancel first.");return;}
+            {ChatReply(actor,"The target has an open plugin editor. Ask them to close it, or use admin cancel first.");return;}
 
-            if(nativeSessions.Count>=settings.MaxNativeSessions){admissionRejected++;SendReply(actor,"Native editor capacity reached. Try again when another session closes.");return;}
+            if(nativeSessions.Count>=settings.MaxNativeSessions){admissionRejected++;ChatReply(actor,"Native editor capacity reached. Try again when another session closes.");return;}
             var session=new NativeSession{Actor=actor,Target=target,ActorId=actor.userID,TargetId=target.userID,
                 Head=target.tattooHeadCrc,Body=target.tattooBodyCrc,Remote=remote};
             try
@@ -617,21 +669,21 @@ namespace Oxide.Plugins
                 {
                     nativeSessions.Remove(session.ActorId);
                     if(remote)AuditResult(actor,session.TargetId,"native-3d","start-rejected");
-                    SendReply(actor,"Rust rejected the native tattoo session. Reopen /tsil gui or the moderation editor.");
+                    ChatReply(actor,"Rust rejected the native tattoo session. Reopen /tsil gui or the moderation editor.");
                     return;
                 }
                 if(remote)
                 {
                     AuditResult(actor,session.TargetId,"native-3d","started");
-                    if(target.IsConnected&&target!=actor)SendReply(target,"A server moderator opened your native tattoo editor.");
+                    if(target.IsConnected&&target!=actor)ChatReply(target,"A server moderator opened your native tattoo editor.");
                 }
-                SendReply(actor,"Native 3D opened. Use Rust's native tools. Finish or discard there before reopening TattooSignArtist. Plugin placement history is not transferred.");
+                ChatReply(actor,"Native 3D opened. Use Rust's native tools. Finish or discard there before reopening TattooSignArtist. Plugin placement history is not transferred.");
             }
             catch(Exception ex)
             {
                 if(!NativeActive(session))nativeSessions.Remove(session.ActorId);
                 if(remote)AuditResult(actor,session.TargetId,"native-3d","start-error");
-                SendReply(actor,"Native 3D could not start: "+ex.GetBaseException().Message);
+                ChatReply(actor,"Native 3D could not start: "+ex.GetBaseException().Message);
             }
         }
 
@@ -657,13 +709,13 @@ namespace Oxide.Plugins
                         AuditResult(session.Actor,session.TargetId,"native-3d",detail);
                         if(session.Target!=null&&session.Target.IsConnected&&session.Target!=session.Actor
                             &&(session.Head!=session.Target.tattooHeadCrc||session.Body!=session.Target.tattooBodyCrc))
-                            SendReply(session.Target,"Your tattoos were modified by a server moderator.");
+                            ChatReply(session.Target,"Your tattoos were modified by a server moderator.");
                     }
                     if(!session.Remote&&!session.CloseRequested&&NativePermission(session.Actor)
                        &&(session.Head!=session.Actor.tattooHeadCrc||session.Body!=session.Actor.tattooBodyCrc))
                         TrySaveRecovery(session.Actor);
                     if(session.Actor!=null&&session.Actor.IsConnected)
-                        SendReply(session.Actor,session.Remote?"Native session ended. Use /tsil admin gui to reopen moderation.":"Native session ended. Use /tattoo or /tsil native to open your native editor again.");
+                        ChatReply(session.Actor,session.Remote?"Native session ended. Use /tsil admin gui to reopen moderation.":"Native session ended. Use /tattoo or /tsil native to open your native editor again.");
                     continue;
                 }
                 bool permitted=session.Remote?CanModerate(session.Actor):NativePermission(session.Actor);
@@ -675,8 +727,8 @@ namespace Oxide.Plugins
         {
             NativeSession session;
             if(!nativeSessions.TryGetValue(actor.userID,out session))
-            {SendReply(actor,"No TattooSignArtist native session. Native 3D is "+(settings.EnableNative3D?"enabled":"disabled")+".");return;}
-            SendReply(actor,"Native 3D target: "+session.TargetId+". Finish or discard inside Rust's native editor. Custom PNG placement is separate.");
+            {ChatReply(actor,"No TattooSignArtist native session. Native 3D is "+(settings.EnableNative3D?"enabled":"disabled")+".");return;}
+            ChatReply(actor,"Native 3D target: "+session.TargetId+". Finish or discard inside Rust's native editor. Custom PNG placement is separate.");
         }
 
         private bool ImportAllowed(BasePlayer p,Job job)
@@ -688,7 +740,7 @@ namespace Oxide.Plugins
             return ok;
         }
         private void ImportReply(BasePlayer p,Job job,string message)
-        {if(job.Admin)AdminReply(job.Actor,message);else if(p!=null)SendReply(p,message);}
+        {if(job.Admin)AdminReply(job.Actor,message);else if(p!=null)ChatReply(p,message);}
         private List<BasePlayer> ModerationPlayers()
         {
             var result=new List<BasePlayer>();
@@ -865,7 +917,7 @@ namespace Oxide.Plugins
                 }
                 AuditResult(actor,id,action,"success");
                 AdminReply(actor,"Tattoo "+action+" completed for "+id+". Previous textures backed up.");
-                if(target.IsConnected&&target!=actor)SendReply(target,"Your tattoos were modified by a server moderator.");
+                if(target.IsConnected&&target!=actor)ChatReply(target,"Your tattoos were modified by a server moderator.");
             }
             catch(Exception ex)
             {
@@ -1248,7 +1300,7 @@ namespace Oxide.Plugins
             if (!Allowed(p)) return false;
             if (p.net == null || FileStorage.server == null || p.IsDead() || p.HasTattooArtist())
             {
-                SendReply(p, "Tattoo unavailable: leave the tattoo editor and be alive and connected.");
+                ChatReply(p, "Tattoo unavailable: leave the tattoo editor and be alive and connected.");
                 return false;
             }
             return true;
@@ -1261,7 +1313,7 @@ namespace Oxide.Plugins
         private void ChatNative(BasePlayer p,string cmd,string[] args)
         {
             if(p==null||!p.IsConnected||stopping)return;
-            if(args!=null&&args.Length!=0){SendReply(p,"Usage: /tattoo (own native editor)");return;}
+            if(args!=null&&args.Length!=0){ChatReply(p,"Usage: /tattoo (own native editor)");return;}
             StartNativeEditor(p,p,false);
         }
 
@@ -1287,29 +1339,29 @@ namespace Oxide.Plugins
             {
                 if(args.Length==1)StartNativeEditor(p,p,false);
                 else if(args.Length==2&&args[1].Equals("status",StringComparison.OrdinalIgnoreCase))NativeStatus(p);
-                else SendReply(p,"Usage: /tsil native | /tsil native status");
+                else ChatReply(p,"Usage: /tsil native | /tsil native status");
                 return;
             }
             if(p!=null&&(args==null||args.Length==0||(args.Length==1&&args[0].Equals("help",StringComparison.OrdinalIgnoreCase)))
                 &&(NativePermission(p)||LibraryPermission(p))&&!PersonalPermission(p))
             {
-                SendReply(p,"TattooSignArtist 0.9.5: /tattoo or /tsil native opens your own native Rust tattoo editor. /tsil native status shows session status. Native mode is "+(settings.EnableNative3D?"enabled":"disabled")+". /tsil library opens saved tattoos with "+LibraryPerm+". Custom image importing requires "+Perm+".");
+                ChatReply(p,"TattooSignArtist 0.9.8: /tattoo or /tsil native opens your own native Rust tattoo editor. /tsil native status shows session status. Native mode is "+(settings.EnableNative3D?"enabled":"disabled")+". /tsil library opens saved tattoos with "+LibraryPerm+". Custom image importing requires "+Perm+".");
                 return;
             }
             if (!Allowed(p))
             {
-                if(p!=null)SendReply(p,NativeBusy(p.userID)?"Finish or discard the active Native 3D session first.":RemoteLocked(p.userID)?"Your tattoo is being edited by a moderator. Personal imports are temporarily locked.":ImportBanned(p.userID)?"TattooSignArtist: personal imports are restricted.":"TattooSignArtist: personal imports require tattoosignartist.use or the configured Rust admin exemption.");
+                if(p!=null)ChatReply(p,NativeBusy(p.userID)?"Finish or discard the active Native 3D session first.":RemoteLocked(p.userID)?"Your tattoo is being edited by a moderator. Personal imports are temporarily locked.":ImportBanned(p.userID)?"TattooSignArtist: personal imports are restricted.":"TattooSignArtist: personal imports require tattoosignartist.use or the configured Rust admin exemption.");
                 return;
             }
             string mode = args == null || args.Length == 0 ? "help" : args[0].ToLowerInvariant();
             if (mode == "perf" || mode == "cache" || mode == "benchmark") { PerformanceCommand(p,args); return; }
-            if (mode == "debug" && !CanModerate(p)) { SendReply(p, "Server diagnostics require "+AdminPerm+"."); return; }
+            if (mode == "debug" && !CanModerate(p)) { ChatReply(p, "Server diagnostics require "+AdminPerm+"."); return; }
             if (mode == "gui" || mode == "editor") { OpenEditor(p); return; }
             if (mode == "region") { ConfigureRegion(p, args); return; }
             if (mode == "help")
             {
-                SendReply(p,
-                    "TattooSignArtist 0.9.5\n" +
+                ChatReply(p,
+                    "TattooSignArtist 0.9.8\n" +
                     "/tsil library (saved tattoos) | /tsil gui (Creative Studio) | /tattoo or /tsil native (separate native permission) | /tsil native status | /tsil region list | /tsil admin help\n" +
                     "/tsil head <image URL> [fit|stretch|crop] [transparent|#RRGGBB]\n" +
                     "/tsil body <image URL> [fit|stretch|crop] [transparent|#RRGGBB]\n" +
@@ -1322,7 +1374,7 @@ namespace Oxide.Plugins
             }
             if (mode == "status" || mode == "debug")
             {
-                SendReply(p, "v0.9.7; resize=" + settings.ResizeMode + "; background=" + settings.BackgroundColor + "; auto-resize=" + settings.AutoResizeImages + "; active imports: " + jobs.Count + "/" + settings.MaxConcurrentImports + "; yours: " + jobs.ContainsKey(p.userID) + "; head CRC: " + p.tattooHeadCrc + "; body CRC: " + p.tattooBodyCrc);
+                ChatReply(p, "v0.9.8; resize=" + settings.ResizeMode + "; background=" + settings.BackgroundColor + "; auto-resize=" + settings.AutoResizeImages + "; active imports: " + jobs.Count + "/" + settings.MaxConcurrentImports + "; yours: " + jobs.ContainsKey(p.userID) + "; head CRC: " + p.tattooHeadCrc + "; body CRC: " + p.tattooBodyCrc);
                 if (mode == "debug")
                     Puts("Native API: " + typeof(BasePlayer).Assembly.FullName + "; player=" + p.UserIDString + "; head CRC=" + p.tattooHeadCrc + "; body CRC=" + p.tattooBodyCrc + "; tattoo editor=" + p.HasTattooArtist());
                 return;
@@ -1330,11 +1382,11 @@ namespace Oxide.Plugins
             if (mode == "cancel")
             {
                 Job job;
-                if (!jobs.TryGetValue(p.userID, out job)) { SendReply(p, "No active import."); return; }
-                Cancel(job); SendReply(p, "Import cancelled."); return;
+                if (!jobs.TryGetValue(p.userID, out job)) { ChatReply(p, "No active import."); return; }
+                Cancel(job); ChatReply(p, "Import cancelled."); return;
             }
             if (!Ready(p)) return;
-            if (jobs.ContainsKey(p.userID)) { SendReply(p, "An import is already active."); return; }
+            if (jobs.ContainsKey(p.userID)) { ChatReply(p, "An import is already active."); return; }
 
             bool clear = mode == "clear";
             Uri head = null, body = null;
@@ -1348,7 +1400,7 @@ namespace Oxide.Plugins
                 string part = args[1].ToLowerInvariant();
                 changeHead = part == "head" || part == "both";
                 changeBody = part == "body" || part == "both";
-                if (!changeHead && !changeBody) { SendReply(p, "Usage: /tsil clear head|body|both"); return; }
+                if (!changeHead && !changeBody) { ChatReply(p, "Usage: /tsil clear head|body|both"); return; }
             }
             else if (mode == "both" && args.Length >= 3)
             {
@@ -1363,7 +1415,7 @@ namespace Oxide.Plugins
                 else { body = uri; changeBody = true; }
                 optionStart = 2;
             }
-            else { SendReply(p, "Invalid usage. /tsil help"); return; }
+            else { ChatReply(p, "Invalid usage. /tsil help"); return; }
 
             if (!clear)
             {
@@ -1376,25 +1428,25 @@ namespace Oxide.Plugins
                     if (opt.Equals("replace", StringComparison.OrdinalIgnoreCase)) continue;
                     if (!seenMode && TryMode(opt, out parsedMode)) { resizeMode = parsedMode; seenMode = true; }
                     else if (!seenBackground && TryBackground(opt, out parsedBackground)) { background = parsedBackground; seenBackground = true; }
-                    else { SendReply(p, "Invalid or duplicate option: " + opt + ". Use fit, stretch, crop, transparent or #RRGGBB."); return; }
+                    else { ChatReply(p, "Invalid or duplicate option: " + opt + ". Use fit, stretch, crop, transparent or #RRGGBB."); return; }
                 }
             }
-            if (!clear && jobs.Count >= settings.MaxConcurrentImports) { SendReply(p, "Server import limit reached. Try again later."); return; }
+            if (!clear && jobs.Count >= settings.MaxConcurrentImports) { ChatReply(p, "Server import limit reached. Try again later."); return; }
             float now = Time.realtimeSinceStartup, last;
-            if (cooldown.TryGetValue(p.userID, out last) && now - last < settings.CooldownSeconds) { SendReply(p, "Import cooldown is active."); return; }
+            if (cooldown.TryGetValue(p.userID, out last) && now - last < settings.CooldownSeconds) { ChatReply(p, "Import cooldown is active."); return; }
             cooldown[p.userID] = now;WakePump(cooldownPump);
             if (clear) { Apply(p, changeHead ? Empty : null, changeBody ? Empty : null); return; }
 
             var task = new Job { ResizeMode = resizeMode, Background = background };
             jobs[p.userID] = task;
-            SendReply(p, "Downloading image texture(s)...");
+            ChatReply(p, "Downloading image texture(s)...");
             try { task.Routine = ServerMgr.Instance.StartCoroutine(Import(p, p.userID, task, head, body)); }
             catch (Exception ex)
             {
                 jobs.Remove(p.userID);
                 DisposeRequest(task);
                 PrintWarning("Could not start import: " + ex.Message);
-                SendReply(p, "Could not start import.");
+                ChatReply(p, "Could not start import.");
             }
         }
 
@@ -1413,7 +1465,7 @@ namespace Oxide.Plugins
 
         private void BadUrl(BasePlayer p)
         {
-            SendReply(p, "Use a public HTTPS URL that returns an image file. HTTP and URLs containing credentials are not supported.");
+            ChatReply(p, "Use a public HTTPS URL that returns an image file. HTTP and URLs containing credentials are not supported.");
         }
 
         private static bool IsPublicAddress(IPAddress address)
@@ -1904,7 +1956,7 @@ namespace Oxide.Plugins
                 if (body == null) body = Existing(p, 1);
                 if ((head.Length != 0 && !ImageProcessing.IsValidPNG(head, 512, 512)) || (body.Length != 0 && !ImageProcessing.IsValidPNG(body, 2048, 1024)))
                 {
-                    SendReply(p, "Native PNG validation failed; no changes made.");
+                    ChatReply(p, "Native PNG validation failed; no changes made.");
                     return;
                 }
 
@@ -1912,12 +1964,12 @@ namespace Oxide.Plugins
                 uint expectedBody = body.Length == 0 ? 0U : FileStorage.ComputeCrc(body);
                 if ((head.Length > 0 && expectedHead == 0) || (body.Length > 0 && expectedBody == 0))
                 {
-                    SendReply(p, "Invalid zero texture CRC; no changes made.");
+                    ChatReply(p, "Invalid zero texture CRC; no changes made.");
                     return;
                 }
                 if (p.tattooHeadCrc == expectedHead && p.tattooBodyCrc == expectedBody)
                 {
-                    SendReply(p, "Tattoo already matches. No changes needed.");
+                    ChatReply(p, "Tattoo already matches. No changes needed.");
                     return;
                 }
 
@@ -1925,16 +1977,16 @@ namespace Oxide.Plugins
                 if (p.tattooHeadCrc != expectedHead || p.tattooBodyCrc != expectedBody)
                 {
                     PrintWarning("Native tattoo CRC verification failed for " + p.UserIDString);
-                    SendReply(p, "Native result differs from requested textures. Inspect tattoos before retrying.");
+                    ChatReply(p, "Native result differs from requested textures. Inspect tattoos before retrying.");
                     return;
                 }
                 TrySaveRecovery(p,new LibraryPair{Head=head,Body=body});
-                SendReply(p, "Tattoo applied. Head CRC: " + p.tattooHeadCrc + "; body CRC: " + p.tattooBodyCrc + ".");
+                ChatReply(p, "Tattoo applied. Head CRC: " + p.tattooHeadCrc + "; body CRC: " + p.tattooBodyCrc + ".");
             }
             catch (Exception ex)
             {
                 PrintWarning("Native tattoo import failed for " + p.UserIDString + ": " + ex.GetBaseException().Message);
-                SendReply(p, "Tattoo import failed: " + ex.GetBaseException().Message + " Check existing tattoos before retrying.");
+                ChatReply(p, "Tattoo import failed: " + ex.GetBaseException().Message + " Check existing tattoos before retrying.");
             }
         }
 
@@ -2308,17 +2360,17 @@ namespace Oxide.Plugins
             {
                 string msg = "Calibrated UV regions (top-left pixels):";
                 foreach (var pair in settings.Regions) if (ValidRegion(pair.Value)) { var r = pair.Value; msg += "\n" + pair.Key + " " + r.Texture + " " + r.Side + " " + r.X + " " + r.Y + " " + r.Width + " " + r.Height; }
-                SendReply(p, msg); return;
+                ChatReply(p, msg); return;
             }
-            if (!CanModerate(p)) { SendReply(p, "Changing shared UV regions requires "+AdminPerm+"."); return; }
-            if (a.Length == 3 && a[1] == "remove" && SafeName(a[2])) { settings.Regions.Remove(a[2]); Config.WriteObject(settings,true); SendReply(p,"Region removed."); return; }
+            if (!CanModerate(p)) { ChatReply(p, "Changing shared UV regions requires "+AdminPerm+"."); return; }
+            if (a.Length == 3 && a[1] == "remove" && SafeName(a[2])) { settings.Regions.Remove(a[2]); Config.WriteObject(settings,true); ChatReply(p,"Region removed."); return; }
             int x,y,w,h;
             if (a.Length != 9 || a[1] != "set" || !SafeName(a[2]) || !int.TryParse(a[5],out x) || !int.TryParse(a[6],out y) || !int.TryParse(a[7],out w) || !int.TryParse(a[8],out h))
-            { SendReply(p,"/tsil region set <name> <head|body> <front|back> <x> <y> <width> <height>\n/tsil region list | /tsil region remove <name>"); return; }
+            { ChatReply(p,"/tsil region set <name> <head|body> <front|back> <x> <y> <width> <height>\n/tsil region list | /tsil region remove <name>"); return; }
             var area = new Region { Texture=a[3], Side=a[4], X=x,Y=y,Width=w,Height=h };
-            if (!ValidRegion(area)) { SendReply(p,"Region outside native texture bounds."); return; }
-            if (settings.Regions.Count >= 40 && !settings.Regions.ContainsKey(a[2])) { SendReply(p,"Maximum 40 regions."); return; }
-            settings.Regions[a[2]] = area; Config.WriteObject(settings,true); SendReply(p,"Calibrated region saved: " + a[2] + ". Reopen editor to select it.");
+            if (!ValidRegion(area)) { ChatReply(p,"Region outside native texture bounds."); return; }
+            if (settings.Regions.Count >= 40 && !settings.Regions.ContainsKey(a[2])) { ChatReply(p,"Maximum 40 regions."); return; }
+            settings.Regions[a[2]] = area; Config.WriteObject(settings,true); ChatReply(p,"Calibrated region saved: " + a[2] + ". Reopen editor to select it.");
         }
         // The owner is the CUI recipient; the target owns the tattoo textures.
         // Never infer the target from a client-supplied UI command.
@@ -2378,8 +2430,8 @@ namespace Oxide.Plugins
             if (!Ready(p)) return;
             CloseModeration(p);CloseLibrary(p);
             if (editors.TryGetValue(p.userID,out e)) { e.Last=Time.realtimeSinceStartup; e.UiOpen=false; DrawEditor(p,e); return; }
-            if (editors.Count >= settings.MaxOpenEditors || jobs.ContainsKey(p.userID)) { admissionRejected++;SendReply(p,"Editor limit reached or import already active."); return; }
-            if(!ReserveSessions(editors.Count+1,activeLibraryPreviews.Count)){SendReply(p,"Server session reservation limit reached.");return;}
+            if (editors.Count >= settings.MaxOpenEditors || jobs.ContainsKey(p.userID)) { admissionRejected++;ChatReply(p,"Editor limit reached or import already active."); return; }
+            if(!ReserveSessions(editors.Count+1,activeLibraryPreviews.Count)){ChatReply(p,"Server session reservation limit reached.");return;}
             e = new Editor { Player=p, Owner=p.userID, Last=Time.realtimeSinceStartup, Mode=settings.ResizeMode };
             editors[p.userID]=e;RecordCapacity();WakePump(editorPrunePump); QueueVisualChange(p,e,"male","front",true);
         }
@@ -2629,32 +2681,32 @@ namespace Oxide.Plugins
         }
         private void PerformanceCommand(BasePlayer p,string[] args)
         {
-            if(!args[0].Equals("benchmark",StringComparison.OrdinalIgnoreCase)&&!CanModerate(p)){SendReply(p,"Server performance diagnostics and cache management require "+AdminPerm+".");return;}
+            if(!args[0].Equals("benchmark",StringComparison.OrdinalIgnoreCase)&&!CanModerate(p)){ChatReply(p,"Server performance diagnostics and cache management require "+AdminPerm+".");return;}
             if(args[0].Equals("cache",StringComparison.OrdinalIgnoreCase)&&args.Length==2)
             {
-                if(args[1].Equals("clear",StringComparison.OrdinalIgnoreCase)){mapEpoch++;mapQueue.Clear();mapFailures.Clear();modelCache.Clear();SendReply(p,"Cache cleared; open editors retain their maps. /tsil cache warm queues all eight views.");return;}
-                if(args[1].Equals("warm",StringComparison.OrdinalIgnoreCase)){mapFailures.Clear();QueueAllVisualMaps();SendReply(p,"Visual map warmup queued; /tsil perf shows progress.");return;}
+                if(args[1].Equals("clear",StringComparison.OrdinalIgnoreCase)){mapEpoch++;mapQueue.Clear();mapFailures.Clear();modelCache.Clear();ChatReply(p,"Cache cleared; open editors retain their maps. /tsil cache warm queues all eight views.");return;}
+                if(args[1].Equals("warm",StringComparison.OrdinalIgnoreCase)){mapFailures.Clear();QueueAllVisualMaps();ChatReply(p,"Visual map warmup queued; /tsil perf shows progress.");return;}
             }
             if(args[0].Equals("benchmark",StringComparison.OrdinalIgnoreCase))
             {
-                Editor ed;if(!editors.TryGetValue(p.userID,out ed)||ed.Visual==null||ed.VX<0){SendReply(p,"Open the visual editor and select a position first. Benchmark reports actual indexed candidate counts, not simulated FPS.");return;}
+                Editor ed;if(!editors.TryGetValue(p.userID,out ed)||ed.Visual==null||ed.VX<0){ChatReply(p,"Open the visual editor and select a position first. Benchmark reports actual indexed candidate counts, not simulated FPS.");return;}
                 double half=36.0*ed.Scale/100*(Math.Abs(Math.Cos(ed.Rotation*Math.PI/180))+Math.Abs(Math.Sin(ed.Rotation*Math.PI/180)));
                 int x0=Math.Max(0,(int)Math.Floor(ed.VX+ed.X-half)),x1=Math.Min(VW-1,(int)Math.Ceiling(ed.VX+ed.X+half));
                 int y0=Math.Max(0,(int)Math.Floor(ed.VY+ed.Y-half)),y1=Math.Min(VH-1,(int)Math.Ceiling(ed.VY+ed.Y+half));
                 long count=0;for(int y=y0;y<=y1;y++)if(x1>=x0)count+=ed.Visual.Offsets[y*VW+x1+1]-ed.Visual.Offsets[y*VW+x0];
-                SendReply(p,"Conservative candidate bound: "+count+"; old full scan: "+(RegionIndex(ed.Area)==0?VHead:VBody)+" atlas pixels. Bound includes both regions; rotation further clips it.");return;
+                ChatReply(p,"Conservative candidate bound: "+count+"; old full scan: "+(RegionIndex(ed.Area)==0?VHead:VBody)+" atlas pixels. Bound includes both regions; rotation further clips it.");return;
             }
             long renders=Interlocked.Read(ref renderCount),ticks=Interlocked.Read(ref renderTicks);
-            SendReply(p,"Profile: "+settings.PerformanceProfile+"; preview debounce: "+debounceMs+" ms; workers: "+Volatile.Read(ref workerCount)+"/"+workerLimit+"; cached maps: "+modelCache.Count+" ("+(CacheBytes()/1048576.0).ToString("0.0",CultureInfo.InvariantCulture)+" MiB / "+cacheMiB+" MiB); hits/misses: "+cacheHits+"/"+cacheMisses+"; editors: "+editors.Count+"; completed renders: "+renders+"; mean worker ms: "+(renders==0?0:ticks*1000.0/Stopwatch.Frequency/renders).ToString("0.00",CultureInfo.InvariantCulture)+"; candidate pixels: "+Interlocked.Read(ref candidateCount)+"; decode ms total: "+(mainDecodeTicks*1000.0/Stopwatch.Frequency).ToString("0.0",CultureInfo.InvariantCulture)+"; export ms total: "+(Interlocked.Read(ref encodeTicks)*1000.0/Stopwatch.Frequency).ToString("0.0",CultureInfo.InvariantCulture)+"; CUI payload: "+uiBytes+" bytes / "+uiMessages+" updates (excludes image transfers).");
-            SendReply(p,"Map loads: "+mapLoadCount+"; failed: "+mapLoadFailures+"; queued: "+mapQueue.Count+"; active: "+(loadingMapKey??"none")+"; map worker total ms: "+Ms(Interlocked.Read(ref mapWorkerTicks))+"; main publish total/max ms: "+Ms(mapMainTicks)+"/"+Ms(mapMainMax)+"; view completions: "+openCount+"; view main total/max ms: "+Ms(openMainTicks)+"/"+Ms(openMainMax));
-            SendReply(p,"CUI main total/max ms: "+Ms(uiMainTicks)+"/"+Ms(uiMainMax)+"; base previews: "+basePreviewCount+"; base capture main total/max ms: "+Ms(baseCaptureTicks)+"/"+Ms(baseCaptureMax)+"; base preview worker total ms: "+Ms(Interlocked.Read(ref baseWorkerTicks)));
-            SendReply(p,"CUI JSON total/max ms: "+Ms(uiJsonTicks)+"/"+Ms(uiJsonMax)+"; publish total/max ms: "+Ms(uiPublishTicks)+"/"+Ms(uiPublishMax)+"; groups updated/skipped: "+uiControlUpdated+"/"+uiControlSkipped+"; status skips: "+uiStatusSkipped);
-            SendReply(p,"Picker batches/buttons: "+pickerBatches+"/"+pickerButtons+"; template hits/misses: "+pickerHits+"/"+pickerMisses+"; pending editors: "+pickerQueue.Count+"; geometry total/max ms: "+Ms(pickerGeometryTicks)+"/"+Ms(pickerGeometryMax)+"; batch main max ms: "+Ms(pickerBatchMax)+"; cap: "+settings.PickerButtonsPerFrame);
-            SendReply(p,"Library main total/max ms: "+Ms(libraryTicks)+"/"+Ms(libraryMax)+"; operations: "+libraryOperations+"; open libraries: "+libraryUis.Count);
-            SendReply(p,"Library preview reads/renders: "+libraryPreviewReads+"/"+libraryPreviewRenders+"; decode total/max ms: "+Ms(libraryPreviewDecodeTicks)+"/"+Ms(libraryPreviewDecodeMax)+"; worker total ms: "+Ms(Interlocked.Read(ref libraryPreviewWorkerTicks)));
+            ChatReply(p,"Profile: "+settings.PerformanceProfile+"; preview debounce: "+debounceMs+" ms; workers: "+Volatile.Read(ref workerCount)+"/"+workerLimit+"; cached maps: "+modelCache.Count+" ("+(CacheBytes()/1048576.0).ToString("0.0",CultureInfo.InvariantCulture)+" MiB / "+cacheMiB+" MiB); hits/misses: "+cacheHits+"/"+cacheMisses+"; editors: "+editors.Count+"; completed renders: "+renders+"; mean worker ms: "+(renders==0?0:ticks*1000.0/Stopwatch.Frequency/renders).ToString("0.00",CultureInfo.InvariantCulture)+"; candidate pixels: "+Interlocked.Read(ref candidateCount)+"; decode ms total: "+(mainDecodeTicks*1000.0/Stopwatch.Frequency).ToString("0.0",CultureInfo.InvariantCulture)+"; export ms total: "+(Interlocked.Read(ref encodeTicks)*1000.0/Stopwatch.Frequency).ToString("0.0",CultureInfo.InvariantCulture)+"; CUI payload: "+uiBytes+" bytes / "+uiMessages+" updates (excludes image transfers).");
+            ChatReply(p,"Map loads: "+mapLoadCount+"; failed: "+mapLoadFailures+"; queued: "+mapQueue.Count+"; active: "+(loadingMapKey??"none")+"; map worker total ms: "+Ms(Interlocked.Read(ref mapWorkerTicks))+"; main publish total/max ms: "+Ms(mapMainTicks)+"/"+Ms(mapMainMax)+"; view completions: "+openCount+"; view main total/max ms: "+Ms(openMainTicks)+"/"+Ms(openMainMax));
+            ChatReply(p,"CUI main total/max ms: "+Ms(uiMainTicks)+"/"+Ms(uiMainMax)+"; base previews: "+basePreviewCount+"; base capture main total/max ms: "+Ms(baseCaptureTicks)+"/"+Ms(baseCaptureMax)+"; base preview worker total ms: "+Ms(Interlocked.Read(ref baseWorkerTicks)));
+            ChatReply(p,"CUI JSON total/max ms: "+Ms(uiJsonTicks)+"/"+Ms(uiJsonMax)+"; publish total/max ms: "+Ms(uiPublishTicks)+"/"+Ms(uiPublishMax)+"; groups updated/skipped: "+uiControlUpdated+"/"+uiControlSkipped+"; status skips: "+uiStatusSkipped);
+            ChatReply(p,"Picker batches/buttons: "+pickerBatches+"/"+pickerButtons+"; template hits/misses: "+pickerHits+"/"+pickerMisses+"; pending editors: "+pickerQueue.Count+"; geometry total/max ms: "+Ms(pickerGeometryTicks)+"/"+Ms(pickerGeometryMax)+"; batch main max ms: "+Ms(pickerBatchMax)+"; cap: "+settings.PickerButtonsPerFrame);
+            ChatReply(p,"Library main total/max ms: "+Ms(libraryTicks)+"/"+Ms(libraryMax)+"; operations: "+libraryOperations+"; open libraries: "+libraryUis.Count);
+            ChatReply(p,"Library preview reads/renders: "+libraryPreviewReads+"/"+libraryPreviewRenders+"; decode total/max ms: "+Ms(libraryPreviewDecodeTicks)+"/"+Ms(libraryPreviewDecodeMax)+"; worker total ms: "+Ms(Interlocked.Read(ref libraryPreviewWorkerTicks)));
             ReportIdlePerformance(p);
             ReportLatency(p);
-            SendReply(p,"Library cached previews: "+libraryPreviewCache.Count+"; bytes: "+libraryCacheBytes+"; hits/misses: "+libraryCacheHits+"/"+libraryCacheMisses+"; I/O pending/completed/cancelled: "+libraryIo.Count+"/"+libraryIoCompleted+"/"+libraryIoCancelled+"; I/O worker total ms: "+Ms(Interlocked.Read(ref libraryIoWorkerTicks))+"; publish max ms: "+Ms(libraryIoPublishMax));
+            ChatReply(p,"Library cached previews: "+libraryPreviewCache.Count+"; bytes: "+libraryCacheBytes+"; hits/misses: "+libraryCacheHits+"/"+libraryCacheMisses+"; I/O pending/completed/cancelled: "+libraryIo.Count+"/"+libraryIoCompleted+"/"+libraryIoCancelled+"; I/O worker total ms: "+Ms(Interlocked.Read(ref libraryIoWorkerTicks))+"; publish max ms: "+Ms(libraryIoPublishMax));
         }
         private static VisualMap ReadVisualMapData(string folder,string key)
         {
@@ -4142,8 +4194,8 @@ namespace Oxide.Plugins
             timer.Once(1f,()=>{
                 if(!settings.LibraryRestoreOnRespawn||!LibrarySafe(p)||libraryUis.ContainsKey(p.userID)||p.tattooHeadCrc!=0||p.tattooBodyCrc!=0||!File.Exists(LibraryPath(p.userID,"recovery.bin")))return;
                 long started=Stopwatch.GetTimestamp();
-                try{SendReply(p,QueueLibraryIo(p,p.userID,new[]{"restore"}));}
-                catch(Exception ex){SendReply(p,"Automatic library recovery failed: "+ex.GetBaseException().Message);}
+                try{ChatReply(p,QueueLibraryIo(p,p.userID,new[]{"restore"}));}
+                catch(Exception ex){ChatReply(p,"Automatic library recovery failed: "+ex.GetBaseException().Message);}
                 finally{LibraryTiming(started);}
             });
         }
@@ -4166,7 +4218,7 @@ namespace Oxide.Plugins
             {
                 AtomicWrite(marker,stream=>{byte[] stamp=System.Text.Encoding.UTF8.GetBytes(DateTime.UtcNow.ToString("o"));stream.Write(stamp,0,stamp.Length);});
                 foreach(var p in BasePlayer.activePlayerList)if(p.userID==id&&p.IsConnected)
-                    SendReply(p,"Your saved tattoos are under moderator review; personal recovery is temporarily locked.");
+                    ChatReply(p,"Your saved tattoos are under moderator review; personal recovery is temporarily locked.");
             }
             recoveryCrcs.Remove(id);
             foreach(var ui in new List<LibraryUi>(libraryUis.Values))if(ui.Target==id&&!ui.Admin)CloseLibrary(ui.Actor);
@@ -4214,13 +4266,13 @@ namespace Oxide.Plugins
         {
             if(p==null||!p.IsConnected)return;
             if(admin?!CanModerate(p):!LibraryAllowed(p))
-            {SendReply(p,LibraryLocked(p.userID)?"Tattoo library under review or unavailable.":"Tattoo library access requires "+LibraryPerm+".");return;}
-            if(NativeBusy(p.userID)||p.HasTattooArtist()||jobs.ContainsKey(p.userID)){SendReply(p,"Finish your native session or active import first.");return;}
+            {ChatReply(p,LibraryLocked(p.userID)?"Tattoo library under review or unavailable.":"Tattoo library access requires "+LibraryPerm+".");return;}
+            if(NativeBusy(p.userID)||p.HasTattooArtist()||jobs.ContainsKey(p.userID)){ChatReply(p,"Finish your native session or active import first.");return;}
             Editor e;
             if(editors.TryGetValue(p.userID,out e)&&(e.Busy||HasUnsaved(e)||e.RenderJob!=null||e.PendingRender))
-            {SendReply(p,"Apply or discard the pending Creative Studio design first.");return;}
+            {ChatReply(p,"Apply or discard the pending Creative Studio design first.");return;}
             if(!libraryUis.ContainsKey(p.userID)&&libraryUis.Count>=settings.MaxOpenLibraries)
-            {admissionRejected++;SendReply(p,"Library interface capacity reached. Try again shortly.");return;}
+            {admissionRejected++;ChatReply(p,"Library interface capacity reached. Try again shortly.");return;}
             CloseEditor(p);CloseModeration(p);CloseLibrary(p);
             var ui=new LibraryUi{Actor=p,Target=admin?target:p.userID,Admin=admin,Last=Time.realtimeSinceStartup};
             libraryUis[p.userID]=ui;RecordCapacity();WakePump(libraryPrunePump);DrawLibrary(ui);
@@ -4417,7 +4469,7 @@ namespace Oxide.Plugins
         {
             libraryIo.Remove(work.Id);libraryIoCancelled++;DeleteLibraryTemp(work);
             var p=work.Player;if(p==null||!p.IsConnected)return;
-            SendReply(p,message);
+            ChatReply(p,message);
             LibraryUi ui;if(libraryUis.TryGetValue(p.userID,out ui)&&!ui.Admin){ui.Message=message;DrawLibrary(ui);}
         }
         private void StartNextLibraryIo()
@@ -4560,7 +4612,7 @@ namespace Oxide.Plugins
                 }
                 if(p!=null&&p.IsConnected)
                 {
-                    SendReply(p,message);
+                    ChatReply(p,message);
                     LibraryUi ui;if(libraryUis.TryGetValue(p.userID,out ui)&&!ui.Admin)
                     {ui.Message=message;if(work.Op=="save"&&message=="Current tattoos saved.")ui.Name="";DrawLibrary(ui);}
                 }
@@ -4640,18 +4692,18 @@ namespace Oxide.Plugins
         }
         private void HandleLibrary(BasePlayer p,string[] args)
         {
-            if(!LibraryAllowed(p)){if(p!=null)SendReply(p,LibraryLocked(p.userID)?"Your tattoo library is under review or unavailable.":"Library access requires "+LibraryPerm+" and enabled library mode.");return;}
+            if(!LibraryAllowed(p)){if(p!=null)ChatReply(p,LibraryLocked(p.userID)?"Your tattoo library is under review or unavailable.":"Library access requires "+LibraryPerm+" and enabled library mode.");return;}
             if(args.Length==0||args[0]=="gui"){OpenLibrary(p);return;}
             long start=Stopwatch.GetTimestamp();
             try
             {
-                if(args[0]=="list"&&args.Length==1)SendReply(p,LibraryList(p.userID));
-                else if(args[0]=="help")SendReply(p,"/tsil library | /tsil library save <name> | /tsil library list | /tsil library wear <design-id> <version> | /tsil library restore | /tsil library undo | /tsil library checkpoint");
-                else if(args[0]=="save"||args[0]=="wear"||args[0]=="restore"||args[0]=="undo"||args[0]=="checkpoint")SendReply(p,LibraryAction(p,p.userID,false,args));
-                else SendReply(p,"Use /tsil library help or the library GUI.");
+                if(args[0]=="list"&&args.Length==1)ChatReply(p,LibraryList(p.userID));
+                else if(args[0]=="help")ChatReply(p,"/tsil library | /tsil library save <name> | /tsil library list | /tsil library wear <design-id> <version> | /tsil library restore | /tsil library undo | /tsil library checkpoint");
+                else if(args[0]=="save"||args[0]=="wear"||args[0]=="restore"||args[0]=="undo"||args[0]=="checkpoint")ChatReply(p,LibraryAction(p,p.userID,false,args));
+                else ChatReply(p,"Use /tsil library help or the library GUI.");
                 LibraryUi ui;if(libraryUis.TryGetValue(p.userID,out ui)&&!ui.Admin)DrawLibrary(ui);
             }
-            catch(Exception ex){SendReply(p,"Library: "+ex.GetBaseException().Message);}
+            catch(Exception ex){ChatReply(p,"Library: "+ex.GetBaseException().Message);}
             finally{LibraryTiming(start);}
         }
         private void HandleLibraryAdmin(BasePlayer actor,string[] args)
