@@ -44,6 +44,10 @@ Direct image URLs must return supported image bytes over public HTTPS, not HTML.
 
 The maintainer reports successful live server testing of v0.9.7 Main-Thread Latency Optimization. Test compatibility with your own deployed Rust/Oxide build before broad deployment. Choose custom-import access, native-only access, or both using the independent permissions in [PERMISSIONS.md](PERMISSIONS.md). Existing configs and model data remain compatible. Test native application, target isolation, undo/redo, restart persistence, permissions and RCON before production deployment.
 
+## Upgrading from v0.9.7 to v0.9.8
+
+Back up existing configuration and runtime data, replace only `TattooSignArtist.cs`, then run `oxide.reload TattooSignArtist`. The `Chat` configuration is added automatically; existing model files, permissions and personal tattoo data remain unchanged. Test `/tsil help` and `/tsil status` in-game to verify version, prefix and avatar; see [CONFIGURATION.md](CONFIGURATION.md) for customization. The maintainer confirmed the chat branding in-game. No full regression or high-concurrency test is claimed for this update.
+
 ## Upgrading to v0.9.7
 
 Replace only the C# plugin if compatible model data is already installed. Existing configuration is migrated; review the new editor, source-memory, layer and backup limits. Keep draft data and moderation history private and include them in server backups. `EnableNative3D` defaults to false; Creative Studio does not need native mode.
