@@ -4,6 +4,20 @@
 
 The following development measurements were reported by the maintainer on a live Rust server. They are not controlled, matched-workload or high-concurrency benchmarks. Keep the Balanced profile initially and measure on your own server.
 
+## Chat-branding smoke test (v0.9.8)
+
+The chat update adds no new timers, image download tasks or rendering changes. The maintainer reported the following in-game diagnostics after confirming the avatar and prefix:
+
+| Measurement | v0.9.7 | v0.9.8 |
+| --- | ---: | ---: |
+| Maximum charged pump frame | 31.5 ms | 17.9 ms |
+| Known retained payload estimate | 39.34 MiB | 39.64 MiB |
+| Managed preview PNG decodes | 26 | 16 |
+| Unity decode fallbacks | 0 | 0 |
+| Scheduler errors | 0 | 0 |
+
+The v0.9.8 screenshot shows two remaining housekeeping pumps armed at the time of capture, five budget overruns and zero rejected sessions. This is a smoke test, not an idle-shutdown or matched-workload benchmark. Retained payload is not total plugin RAM. Existing concurrency and latency limitations remain.
+
 ## Performance and CUI optimization (v0.8.1–v0.8.2)
 
 - Automatic asynchronous preloading of all eight visual maps, with bounded shared caching and on-demand loading.
