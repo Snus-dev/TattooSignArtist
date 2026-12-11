@@ -42,14 +42,14 @@ Example:
 /tsil body <url> fit transparent
 ```
 
-## Performance diagnostics (v0.9.7)
+## Performance diagnostics (v0.9.7–v0.9.8)
 
 - `/tsil perf` — report cache, render, map loading, preview capture, CUI serialization/publication and picker queue statistics, library timing, cache hits/misses, background I/O activity, work-pump counts, callback/error counts, start/stop counts, uptime and known retained-payload estimates.
 - `/tsil cache` — display performance/cache statistics.
 - `/tsil cache clear` — clear shared map cache and queued preloads; open editors retain referenced maps.
 - `/tsil cache warm` — asynchronously queue all eight visual maps for preloading.
 
-These commands require the existing personal-access and moderation gates. Cache loading is subject to the configured memory budget. Cumulative statistics reset on plugin reload. v0.9.6–v0.9.7 add session current/peak/limit counters, rejected admissions, charged-frame maxima, queue depth/expiry/wait buckets, managed PNG decode/fallback counters, staged capture/publication times and latency histograms. The F1 alternative is `tattoosignartist.import perf` (authorized player; replies follow the existing in-game path). Direct dedicated-server/RCON performance diagnostics are not yet implemented. The `/tsil help` banner retains a cosmetic v0.9.5 label in this release. The retained-payload estimate is not total plugin RAM, and the managed heap estimate is server-wide. When all interfaces and sessions close and pending work drains, housekeeping may take until its next 30/60-second tick to stop after cooldowns expire. Open inspections and native sessions retain permission checks. Compare idle callback deltas rather than absolute cumulative Oxide counters.
+These commands require the existing personal-access and moderation gates. Cache loading is subject to the configured memory budget. Cumulative statistics reset on plugin reload. v0.9.6–v0.9.7 add session current/peak/limit counters, rejected admissions, charged-frame maxima, queue depth/expiry/wait buckets, managed PNG decode/fallback counters, staged capture/publication times and latency histograms. The F1 alternative is `tattoosignartist.import perf` (authorized player; replies follow the existing in-game path). Direct dedicated-server/RCON performance diagnostics are not yet implemented. The stale `/tsil help` version label was corrected in v0.9.8. Player chat replies now use configurable native chat branding; command syntax and permissions are unchanged. The retained-payload estimate is not total plugin RAM, and the managed heap estimate is server-wide. When all interfaces and sessions close and pending work drains, housekeeping may take until its next 30/60-second tick to stop after cooldowns expire. Open inspections and native sessions retain permission checks. Compare idle callback deltas rather than absolute cumulative Oxide counters.
 
 ## Creative Studio
 
