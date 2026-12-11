@@ -4,6 +4,30 @@
 
 The plugin generates `oxide/config/TattooSignArtist.json` on installation. Existing values may override defaults. Back up the configuration and runtime data before changes, and reload the plugin after editing the configuration.
 
+## Chat branding (v0.9.8)
+
+The `Chat` object is automatically added on reload when upgrading from v0.9.7. Defaults (fragment of the configuration):
+
+```json
+"Chat": {
+  "Enabled": true,
+  "Prefix": "[TattooSignArtist]",
+  "PrefixColor": "#DB8458",
+  "MessageColor": "#FFFFFF",
+  "IconSteamID": "76561198591419444"
+}
+```
+
+| Setting | Meaning |
+| --- | --- |
+| `Enabled` | Disable to restore original player chat replies. |
+| `Prefix` | Plugin label; an empty string removes the configured prefix. |
+| `PrefixColor` | Six-digit RGB hex colour for the label. |
+| `MessageColor` | Six-digit RGB hex colour for message text. |
+| `IconSteamID` | SteamID64 as a string; `"0"` selects the native default behavior. |
+
+The official avatar is supplied through Steam, not an image download by the plugin. Keep the selected account's public avatar unchanged. Invalid colours fall back to the defaults; invalid IDs fall back to `0`. Reload after editing. No new permissions or dependencies are required.
+
 ## File layout and selected settings
 
 ```text
