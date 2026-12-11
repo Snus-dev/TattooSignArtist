@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.8 — Chat Branding (server-tested)
+- Added configurable native chat branding with the official Steam avatar `76561198591419444`, orange prefix and configurable message colour.
+- Centralized player chat replies using Oxide's player reply API; console/RCON moderation output remains separate. Configuration is migrated automatically, with validation of colour and SteamID settings and an opt-out.
+- Corrected stale help and status version labels. No changes to transformation controls, permissions, model assets, scheduler or rendering engine.
+- Maintainer confirmed the custom avatar, prefix, help and performance replies in-game. Smoke-test diagnostics: 17.9 ms maximum charged pump frame, 39.64 MiB known retained payload estimate, 16 managed decodes, zero fallbacks and zero scheduler errors. Not a matched-workload benchmark.
+- Exact approved chat-branding source published; previous experimental rotation changes are excluded.
+
 ## 0.9.7 — Main-Thread Latency Optimization (server-tested)
 - Managed background preview PNG decoding for supported non-interlaced 8-bit RGB/RGBA images; Unity fallback and configurable opt-out retained.
 - Staged head/body capture and preview publication; background decoding of mannequin assets and existing tattoo textures during cold rendering.
