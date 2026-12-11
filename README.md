@@ -4,7 +4,7 @@
 
 Custom tattoo importing, visual editing, persistent tattoo libraries and moderation for Rust dedicated servers running Oxide.
 
-![Version](https://img.shields.io/badge/version-0.9.7-blue)
+![Version](https://img.shields.io/badge/version-0.9.8-blue)
 ![Platform](https://img.shields.io/badge/platform-Rust%20%2F%20Oxide-orange)
 ![Language](https://img.shields.io/badge/language-C%23-blue)
 ![Status](https://img.shields.io/badge/status-server%20tested-brightgreen)
@@ -20,6 +20,10 @@ I believe in the important work CALM does to prevent suicide and provide mental 
 Thank you to the organisers, creators, players and everyone who supports the cause.
 
 **— Snus**
+
+## Chat branding (v0.9.8)
+
+Plugin chat replies now show the official hazmat tattoo-machine Steam avatar and an orange `[TattooSignArtist]` prefix. Server owners can customize the prefix, colours and SteamID64, or disable branding to restore the original replies. Existing configuration migrates automatically. The native chat avatar was confirmed in-game by the maintainer; Steam controls its appearance. See [CONFIGURATION.md](CONFIGURATION.md) for options.
 
 ## Features
 
@@ -244,7 +248,7 @@ Inspect applied artwork on the actual Rust character using the optional, separat
 
 Designed to minimize unnecessary server-thread work through indexed UV projection, asynchronous map preloading, background rendering and library processing, incremental CUI updates and bounded caches.
 
-The demand-driven scheduler introduced in v0.9.3 is retained in v0.9.7: all ten processing and maintenance timers stop when work has drained. Active native sessions and inspections retain their permission checks.
+The demand-driven scheduler introduced in v0.9.3 is retained in v0.9.8: all ten processing and maintenance timers stop when work has drained. Active native sessions and inspections retain their permission checks.
 
 | Measured idle test (v0.9.3) | Result |
 | --- | --- |
@@ -275,6 +279,8 @@ v0.9.6 introduces bounded library queues, configurable session limits and a shar
 | Known retained payload estimate | 39.17 MiB | 39.34 MiB |
 
 In the v0.9.7 test, all 26 managed decodes succeeded without Unity fallback. These are separate maintainer-reported test sessions, not controlled load benchmarks or proof of 100+ simultaneous-user capacity. The soft budget cannot interrupt an individual operation. See [PERFORMANCE.md](PERFORMANCE.md) for latency histograms, current capacity limits and remaining bottlenecks.
+
+The v0.9.8 chat-branding smoke test reported a 17.9 ms maximum charged pump frame, 39.64 MiB estimated retained payload, 16 managed decodes with zero fallbacks and zero scheduler errors. Workloads differ from earlier tests; these figures do not establish a performance improvement or high-population capacity.
 
 ## Configuration
 
@@ -309,7 +315,7 @@ See [CONFIGURATION.md](CONFIGURATION.md) for additional settings, profile overri
 ## Security and limitations
 
 - Managed preview PNG decoding supports common non-interlaced 8-bit RGB/RGBA textures; unsupported formats use Unity fallback. FileStorage, native application, imports and persistence can still cause main-thread spikes. Global download/disk quotas and high-concurrency testing remain outstanding.
-- The exact approved v0.9.7 source still shows v0.9.5 in the `/tsil help` banner; plugin metadata and debug output report v0.9.7.
+- Custom chat avatars are resolved by Rust through Steam; the selected account must retain the intended public avatar. `Chat.Enabled` disables branding.
 
 - The v0.9.5 GUI uses standard Rust CUI panels; rounded cards, custom icons and native editor styling are not included. Full HD is the primary design target. Other aspect ratios have geometry checks but still require live testing.
 
