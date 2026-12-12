@@ -1,48 +1,35 @@
-# Installation
+# Installation — v0.10.11
 
-1. Use a compatible Rust dedicated server with Oxide installed.
-2. [Download the complete repository ZIP](https://github.com/Snus-dev/TattooSignArtist/archive/refs/heads/main.zip) and extract it.
-3. Copy `TattooSignArtist.cs` to your server's `oxide/plugins/` directory.
-4. Copy all 16 files from the repository's [`data/TattooSignArtist/`](data/TattooSignArtist/) directory into your server's `oxide/data/TattooSignArtist/` directory. Create the destination directory if necessary. Keep `.map.gz` files compressed and merge into any existing directory without deleting runtime data.
-5. Reload with `oxide.reload TattooSignArtist`.
-6. Grant permissions as described in [PERMISSIONS.md](PERMISSIONS.md).
-7. Test `/tsil debug`, `/tsil gui` and `/tsil admin gui` on a staging server.
+**This repository version is source-only pending compact asset publication.** For a fresh installation, obtain the v0.10.8 compact asset package or equivalent complete v0.10.11 distribution. Do not use the repository ZIP as a standalone installer.
 
-## Required editor assets
+1. Install Oxide on a compatible Rust dedicated server.
+2. Extract the compact asset package. If it contains `packed_maps/`, run its `Restore-ProjectionMaps.py` with Python 3 to verify and restore maps.
+3. Copy the v0.10.11 `TattooSignArtist.cs` to `oxide/plugins/`.
+4. Merge the 228 runtime assets into `oxide/data/TattooSignArtist/`, preserving the `textured/` subdirectory and compressed `.map.gz` files.
+5. Run `oxide.reload TattooSignArtist`.
+6. Grant permissions described in [PERMISSIONS.md](PERMISSIONS.md).
+7. Test editor, library, moderation, camera controls and native output on your server.
 
-All 16 required editor files are included in the repository. No separate download is needed.
+Existing v0.10.8–v0.10.10 servers with compact assets only need the C# replacement. Back up config and runtime data before upgrading. Preserve old projection assets if saved drafts reference them. Do not delete libraries, moderation data, backups or player drafts. Missing maps may prevent old drafts from reopening; no automatic geometry migration is claimed.
 
-| View | Preview | UV projection map |
-| --- | --- | --- |
-| male front | `male-front.png` | `male-front.map.gz` |
-| male back | `male-back.png` | `male-back.map.gz` |
-| male side-a | `male-side-a.png` | `male-side-a.map.gz` |
-| male side-b | `male-side-b.png` | `male-side-b.map.gz` |
-| female front | `female-front.png` | `female-front.map.gz` |
-| female back | `female-back.png` | `female-back.map.gz` |
-| female side-a | `female-side-a.png` | `female-side-a.map.gz` |
-| female side-b | `female-side-b.png` | `female-side-b.map.gz` |
-
-The installed structure must be:
+### Runtime asset layout
 
 ```text
-oxide/
-├── plugins/
-│   └── TattooSignArtist.cs
-└── data/
-    └── TattooSignArtist/
-        ├── male-front.png
-        ├── male-front.map.gz
-        └── ... (remaining seven view pairs)
+oxide/data/TattooSignArtist/
+  male-orbit000n.png
+  male-orbit000n.map.gz
+  female-orbit000n.png
+  female-orbit000n.map.gz
+  ... (remaining views)
+  textured/
+    male-orbit000n.png
+    female-orbit000n.png
+    ... (remaining views)
 ```
 
-If visual assets are unavailable, check that all files are in this exact directory, with their original filenames, and that no extra nested `data` or `TattooSignArtist` directory was created.
+There are 38 views for each gender, each with a lighting PNG, textured PNG and matching map. File names are case-sensitive on Linux. Python is only needed for unpacking compressed distributions, not runtime. Windows/Linux live compatibility should be verified locally.
 
-Existing compatible v0.5/v0.6 UV data can be retained, or refreshed using the included assets. Back up your config and moderation data before upgrading. The plugin creates moderation storage under `oxide/data/TattooSignArtist/moderation/`; keep backups, bans and logs private.
-
-Direct image URLs must return supported image bytes over public HTTPS, not HTML. DNS preflight checks are best-effort; enforce network egress restrictions independently. Existing configuration values may override new defaults.
-
-The maintainer reports successful live server testing of v0.9.7 Main-Thread Latency Optimization. Test compatibility with your own deployed Rust/Oxide build before broad deployment. Choose custom-import access, native-only access, or both using the independent permissions in [PERMISSIONS.md](PERMISSIONS.md). Existing configs and model data remain compatible. Test native application, target isolation, undo/redo, restart persistence, permissions and RCON before production deployment.
+## Historical upgrades
 
 ## Upgrading from v0.9.7 to v0.9.8
 

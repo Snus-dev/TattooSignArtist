@@ -28,6 +28,10 @@ The `Chat` object is automatically added on reload when upgrading from v0.9.7. D
 
 The official avatar is supplied through Steam, not an image download by the plugin. Keep the selected account's public avatar unchanged. Invalid colours fall back to the defaults; invalid IDs fall back to `0`. Reload after editing. No new permissions or dependencies are required.
 
+## Orbit preview settings (v0.10.11)
+
+`EnablePreviewCensorship` and `DefaultPreviewCensorship` default to true. The first controls whether the preview overlay feature is available; the second sets its initial state. The overlay never alters native tattoo pixels. `EnableTexturedMannequin` remains configurable; compact orbit is the default. Old `EnableExperimentalOrbit` and `DefaultOrbitView` values are normalized to true. Retain old assets if existing drafts need them.
+
 ## File layout and selected settings
 
 ```text

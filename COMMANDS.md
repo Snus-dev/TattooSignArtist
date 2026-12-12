@@ -1,5 +1,7 @@
 # Commands
 
+For v0.10.11, existing permissions and commands remain. `/tsil appearance` provides appearance diagnostics. Studio and library camera controls include yaw, pitch, pan, zoom and preview censorship; see [release notes](RELEASE-0.10.11.md).
+
 ## Personal import
 
 ```text

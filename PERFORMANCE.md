@@ -4,6 +4,10 @@
 
 The following development measurements were reported by the maintainer on a live Rust server. They are not controlled, matched-workload or high-concurrency benchmarks. Keep the Balanced profile initially and measure on your own server.
 
+## v0.10.11
+
+The compact orbit system preloads only two default front views and loads other angles on demand. The UI refresh adds decorative CUI elements but no new timers or worker pools. Prior v0.9.x measurements below are historical and should not be interpreted as v0.10.11 benchmark results. Test cold-view latency and concurrent editor sessions on your own server.
+
 ## Chat-branding smoke test (v0.9.8)
 
 The chat update adds no new timers, image download tasks or rendering changes. The maintainer reported the following in-game diagnostics after confirming the avatar and prefix:

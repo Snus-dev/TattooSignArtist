@@ -4,12 +4,12 @@
 
 Custom tattoo importing, visual editing, persistent tattoo libraries and moderation for Rust dedicated servers running Oxide.
 
-![Version](https://img.shields.io/badge/version-0.9.8-blue)
+![Version](https://img.shields.io/badge/version-0.10.11-blue)
 ![Platform](https://img.shields.io/badge/platform-Rust%20%2F%20Oxide-orange)
 ![Language](https://img.shields.io/badge/language-C%23-blue)
-![Status](https://img.shields.io/badge/status-server%20tested-brightgreen)
+![Status](https://img.shields.io/badge/status-maintainer%20approved-blue)
 
-**[Download complete package](https://github.com/Snus-dev/TattooSignArtist/archive/refs/heads/main.zip)** · [Installation](INSTALLATION.md) · [Permissions](PERMISSIONS.md) · [Commands](COMMANDS.md) · [Changelog](CHANGELOG.md)
+**v0.10.11 source update — compact assets pending.** [Release notes](RELEASE-0.10.11.md) · [Installation](INSTALLATION.md) · [Permissions](PERMISSIONS.md) · [Commands](COMMANDS.md) · [Changelog](CHANGELOG.md)
 
 ## Charity dedication
 
@@ -21,6 +21,10 @@ Thank you to the organisers, creators, players and everyone who supports the cau
 
 **— Snus**
 
+## v0.10.11 — Unified UI Refresh
+
+See [release notes](RELEASE-0.10.11.md). The compact orbit system uses two representative models with 38 angles each, independent yaw/pitch/zoom/pan controls, optional preview censorship and refreshed custom interfaces.
+
 ## Chat branding (v0.9.8)
 
 Plugin chat replies now show the official hazmat tattoo-machine Steam avatar and an orange `[TattooSignArtist]` prefix. Server owners can customize the prefix, colours and SteamID64, or disable branding to restore the original replies. Existing configuration migrates automatically. The native chat avatar was confirmed in-game by the maintainer; Steam controls its appearance. See [CONFIGURATION.md](CONFIGURATION.md) for options.
@@ -31,10 +35,10 @@ TattooSignArtist is modular: servers can enable custom imports, personal native 
 
 ### Creative Studio
 
-The v0.9.5 interface uses a warm charcoal and orange-red theme with consistent panel spacing, action hierarchy and a Full HD-first layout.
+The v0.10.11 interface uses a warm charcoal and orange-red theme with consistent panel spacing, action hierarchy and a Full HD-first layout.
 
 - Import public HTTPS PNG/JPEG images with fit, stretch or crop sizing and transparent or custom backgrounds.
-- Place artwork on male and female mannequins using front, back and side views, 100–400% zoom and experimental drag-and-drop.
+- Place artwork on male and female mannequins using 38 orbit views per gender, 100–400% zoom, vertical pan and experimental drag-and-drop.
 - Adjust scale, rotation, opacity and position; mirror artwork and manage editable staged layers.
 - Preview changes before applying, selectively clear areas, use Undo/Redo and save explicit CRC-checked drafts.
 - Dedicated UV editor and calibrated region presets.
@@ -43,7 +47,7 @@ The v0.9.5 interface uses a warm charcoal and orange-red theme with consistent p
 ### Tattoo Library
 
 - Save complete worn tattoos as named designs with version history and persistent storage.
-- Preview saved designs, auto-save recovery and undo snapshots from all eight mannequin views without changing the player's appearance.
+- Preview saved designs, auto-save recovery and undo snapshots from the available orbit views without changing the player's appearance.
 - Wear earlier versions, delete saved artwork or undo the last library apply.
 - Create a recovery checkpoint before radiation exposure and restore it manually afterwards.
 - Configurable automatic recovery snapshots for plugin-managed changes and named saves; optional respawn recovery when both tattoo regions are empty.
@@ -66,9 +70,9 @@ The v0.9.5 interface uses a warm charcoal and orange-red theme with consistent p
 ## Quick start
 
 1. Install Oxide on a compatible Rust dedicated server.
-2. [Download the complete package](https://github.com/Snus-dev/TattooSignArtist/archive/refs/heads/main.zip) and extract it.
+2. Obtain the complete compact asset package separately. The repository is source-only until asset publication is complete.
 3. Copy `TattooSignArtist.cs` to `oxide/plugins/`.
-4. Copy all 16 included files from [`data/TattooSignArtist/`](data/TattooSignArtist/) into the server's `oxide/data/TattooSignArtist/` directory. Keep the `.map.gz` files compressed.
+4. Install the 228 compact runtime files under `oxide/data/TattooSignArtist/`, including the `textured/` subdirectory. Keep the `.map.gz` files compressed.
 5. Reload the plugin:
 
    ```text
@@ -77,7 +81,7 @@ The v0.9.5 interface uses a warm charcoal and orange-red theme with consistent p
 
 6. Grant the desired permissions below and test on a staging server.
 
-**Model assets are included.** No separate download is needed. When upgrading from a compatible version, back up your existing configuration and runtime data, then replace the C# plugin. Do not overwrite or delete personal libraries, drafts, backups or moderation records.
+**Compact model assets are required.** They are not yet included in the repository. When upgrading from a compatible version, back up your existing configuration and runtime data, then replace the C# plugin. Do not overwrite or delete personal libraries, drafts, backups or moderation records.
 
 See [INSTALLATION.md](INSTALLATION.md) for the detailed setup and upgrade guide.
 

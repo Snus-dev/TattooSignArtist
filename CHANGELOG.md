@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.11 — Unified UI Refresh (maintainer-approved)
+- Unified visual styling for Creative Studio, Admin Studio, library, saved-design inspection, moderation and loading screens. Retained warm charcoal and Rust-orange theme.
+- Cumulative v0.9.9–v0.10.10 work: representative textured orbit mannequins, draggable sliders, two-axis rotation, vertical pan, optional preview censorship, refined censor placement, same-session layer editing and compact assets.
+- 228 runtime files for fresh installations; preserve old view assets when needed by existing drafts. Existing v0.10.8+ assets unchanged by UI refresh.
+- Source matches the approved local ZIP; runtime asset publication pending. See [release notes](RELEASE-0.10.11.md). No independent live regression or performance benchmark claimed.
+
 ## 0.9.8 — Chat Branding (server-tested)
 - Added configurable native chat branding with the official Steam avatar `76561198591419444`, orange prefix and configurable message colour.
 - Centralized player chat replies using Oxide's player reply API; console/RCON moderation output remains separate. Configuration is migrated automatically, with validation of colour and SteamID settings and an opt-out.

@@ -15,7 +15,7 @@ using UnityEngine.Networking;
 
 namespace Oxide.Plugins
 {
-    [Info("TattooSignArtist", "Snus", "0.9.8")]
+    [Info("TattooSignArtist", "Snus", "0.10.11")]
     [Description("Native Rust tattoo importer with indexed visual placement, incremental CUI, worker PNG encoding and undo/redo.")]
     public class TattooSignArtist : RustPlugin
     {
@@ -110,6 +110,8 @@ namespace Oxide.Plugins
             public int ModelCacheMiB = 0;
             public int UndoHistory = 0;
             public bool EnableDragPlacement = true;
+            public bool EnableAppliedLayerEditing = true;
+            public bool EnableDirectLayerSelection = true;
             public int MaxOpenEditors = 8;
             public int EditorIdleMinutes = 20;
             public int MaxDraftLayers = 4;
@@ -136,6 +138,13 @@ namespace Oxide.Plugins
             public int LibraryQueueTimeoutSeconds = 60;
             public int MainThreadPumpBudgetMs = 4;
             public bool EnableManagedPreviewPng = true;
+            public bool EnableTexturedMannequin = true;
+            public bool EnableExperimentalOrbit = true;
+            // Existing installs may opt out; saved view keys remain compatible.
+            public bool DefaultOrbitView = true;
+            public bool EnablePreviewCensorship = true;
+            public bool DefaultPreviewCensorship = true;
+            public bool AutoSelectMannequinGender = true;
             public int SessionReservationMiB = 1024;
             public Dictionary<string, Region> Regions = new Dictionary<string, Region>();
             public List<string> AllowedHosts = new List<string> { "i.imgur.com", "cdn.discordapp.com", "media.discordapp.net", "raw.githubusercontent.com" };
@@ -232,6 +241,8 @@ namespace Oxide.Plugins
             settings.LibraryQueueTimeoutSeconds=Math.Max(10,Math.Min(180,settings.LibraryQueueTimeoutSeconds));
             settings.MainThreadPumpBudgetMs=Math.Max(1,Math.Min(20,settings.MainThreadPumpBudgetMs));
             settings.SessionReservationMiB=Math.Max(128,Math.Min(4096,settings.SessionReservationMiB));
+            // The compact distribution has one orbit model per gender. Old config keys are retained for migration.
+            settings.EnableExperimentalOrbit=true;settings.DefaultOrbitView=true;
             ConfigurePerformance();
             permission.RegisterPermission(LibraryPerm, this);
             permission.RegisterPermission(Perm, this);
@@ -274,8 +285,21 @@ namespace Oxide.Plugins
         // Shared caches, native allocations, imports and worker-only objects are additional.
         private long SessionReservation(int editorCount,int previewCount)
         {
-            return (long)editorCount*(settings.MaxEditorSourceMiB+24+historyBudget/1048576)
-                 +(long)previewCount*16+(long)workerLimit*(settings.MaxLibraryMiB+24);
+            return (long)editorCount*(settings.MaxEditorSourceMiB+24+historyBudget/1048576+(settings.EnableAppliedLayerEditing?9:0))
+                 +(long)previewCount*16+(long)workerLimit*(settings.MaxLibraryMiB+24)+RetainedOrbitMapMiB();
+        }
+        private long RetainedOrbitMapMiB()
+        {
+            // Orbit assets are loaded on demand. Count additional retained editor
+            // maps once rather than reducing the capacity of legacy-only sessions.
+            var maps=new HashSet<VisualMap>();long bytes=0;
+            foreach(var e in editors.Values)
+            {
+                if(e.Visual!=null&&e.Visual.SampleXY!=null&&maps.Add(e.Visual))bytes+=e.Visual.Bytes;
+                foreach(var layer in e.Layers)if(layer.Map!=null&&layer.Map.SampleXY!=null&&maps.Add(layer.Map))bytes+=layer.Map.Bytes;
+                if(e.Applied!=null)foreach(var layer in e.Applied.Layers)if(layer.Map!=null&&layer.Map.SampleXY!=null&&maps.Add(layer.Map))bytes+=layer.Map.Bytes;
+            }
+            return (bytes+1048575)/1048576;
         }
         private bool ReserveSessions(int editorCount,int previewCount)
         {
@@ -496,6 +520,7 @@ namespace Oxide.Plugins
                 if(e.BasePreview!=null){var b=e.BasePreview;if(b.Map!=null&&maps.Add(b.Map))extraMaps+=b.Map.Bytes;editorBytes+=AddPayload(arrays,b.RawHead,1)+AddPayload(arrays,b.RawBody,1)+AddPayload(arrays,b.HeadPixels,4)+AddPayload(arrays,b.BodyPixels,4);}
                 editorBytes+=AddPayload(arrays,e.Source,4)+AddPayload(arrays,e.StagePixels,4)+AddPayload(arrays,e.CachedHead,4)+AddPayload(arrays,e.CachedBody,4)+AddPayload(arrays,e.WorkPixels,4);
                 foreach(var layer in e.Layers){editorBytes+=AddPayload(arrays,layer.Source,4);if(layer.Map!=null&&maps.Add(layer.Map))extraMaps+=layer.Map.Bytes;}
+                if(e.Applied!=null){editorBytes+=AddPayload(arrays,e.Applied.Base,1);foreach(var layer in e.Applied.Layers){editorBytes+=AddPayload(arrays,layer.Source,4);if(layer.Map!=null&&maps.Add(layer.Map))extraMaps+=layer.Map.Bytes;}}
                 foreach(var h in e.Undo)editorBytes+=AddPayload(arrays,h.Data,1);
                 foreach(var h in e.Redo)editorBytes+=AddPayload(arrays,h.Data,1);
             }
@@ -1061,21 +1086,26 @@ namespace Oxide.Plugins
 
         // Art of Rust-inspired warm charcoal palette. Decorative panels are
         // inserted before controls and never touch the preview/picker transforms.
-        private const string UiBackground="0.0824 0.0745 0.0627 1";
-        private const string UiBackdrop="0.0471 0.0392 0.0353 1";
-        private const string UiHeader="0.1059 0.0902 0.0784 1";
-        private const string UiCard="0.1294 0.1137 0.0980 1";
-        private const string UiBorder="0.2196 0.1882 0.1647 1";
-        private const string UiInput="0.1451 0.1373 0.1294 1";
-        private const string UiSecondary="0.2000 0.1725 0.1529 1";
-        private const string UiSelected="0.6588 0.1961 0.1294 1";
-        private const string UiPrimary="0.7725 0.2392 0.1569 1";
-        private const string UiDanger="0.4706 0.1412 0.1176 1";
+        private const string UiBackground="0.0784 0.0706 0.0627 1";
+        private const string UiBackdrop="0.0392 0.0353 0.0314 1";
+        private const string UiHeader="0.1216 0.1059 0.0902 1";
+        private const string UiCard="0.1373 0.1216 0.1059 1";
+        private const string UiBorder="0.2588 0.2235 0.1922 1";
+        private const string UiInput="0.0902 0.0824 0.0745 1";
+        private const string UiSecondary="0.1961 0.1725 0.1529 1";
+        private const string UiSelected="0.3373 0.1529 0.1098 1";
+        private const string UiPrimary="0.7333 0.2078 0.1333 1";
+        private const string UiDanger="0.3686 0.1020 0.0902 1";
         private const string UiText="0.9608 0.9333 0.9098 1";
-        private const string UiMuted="0.6588 0.6078 0.5647 1";
+        private const string UiMuted="0.7686 0.7137 0.6588 1";
         private const string UiAccent="0.9804 0.3882 0.2706 1";
         private const string UiOutline="1 0.37 0.23 0.95";
         private const string UiMarker="1 0.37 0.23 0.95";
+        private const string UiRail="0.3176 0.2784 0.2392 1";
+        private const string UiThumb="0.97 0.91 0.85 1";
+        private const string UiDangerEdge="0.67 0.24 0.18 1";
+        private const string UiPrimaryEdge="0.95 0.40 0.27 1";
+        private const string UiInputEdge="0.31 0.27 0.23 1";
 
         private static void ThemePanel(CuiElementContainer c,string parent,string name,float l,float b,float r,float top,string color)
         {
@@ -1084,7 +1114,9 @@ namespace Oxide.Plugins
         private static void ThemeCard(CuiElementContainer c,string parent,string name,float l,float b,float r,float top)
         {
             ThemePanel(c,parent,name,l,b,r,top,UiBorder);
-            c.Add(new CuiPanel{Image={Color=UiCard},RectTransform={AnchorMin="0 0",AnchorMax="1 1",OffsetMin="0.5 0.5",OffsetMax="-0.5 -0.5"}},name,name+".Fill");
+            c.Add(new CuiPanel{Image={Color=UiCard},RectTransform={AnchorMin="0 0",AnchorMax="1 1",OffsetMin="1 1",OffsetMax="-1 -1"}},name,name+".Fill");
+            // Thin top highlight creates a consistent card hierarchy without changing layout.
+            c.Add(new CuiPanel{Image={Color=UiSecondary},RectTransform={AnchorMin="0 1",AnchorMax="1 1",OffsetMin="1 -3",OffsetMax="-1 -1"}},name,name+".Highlight");
         }
         // A full-screen opaque child covers the game HUD while the interactive shell
         // retains its normalized margins. No change to picker-relative coordinates.
@@ -1095,7 +1127,25 @@ namespace Oxide.Plugins
             ThemePanel(c,root,root+".Theme.Surface",0f,0f,1f,1f,UiBackground);
         }
         private static string ThemeTitle(string section)
-        {return "TATTOO SIGN ARTIST / <color=#FA6345>"+section+"</color>";}
+        {return "<b>TATTOO SIGN ARTIST</b>   <color=#827267>/</color>   <color=#FA6345>"+section+"</color>";}
+        private static string ThemeLabelText(string text)
+        {return ThemeSection(text)?"<b>"+text+"</b>":text;}
+        // All button commands, session tokens and normalized anchors remain owned by the caller.
+        // The border is a parent, not an overlay over the clickable control.
+        private static void ThemeButton(CuiElementContainer c,string parent,string label,string command,string fill,float x,float y,float w,float h,bool row=false)
+        {
+            string edge=fill==UiSelected?UiAccent:fill==UiPrimary?UiPrimaryEdge:fill==UiDanger?UiDangerEdge:UiBorder;
+            string frame="TSA.Button."+Guid.NewGuid().ToString("N");
+            ThemePanel(c,parent,frame,x,y,x+w,y+h,edge);
+            bool emphasis=fill==UiPrimary||fill==UiSelected;
+            c.Add(new CuiButton{Button={Color=fill,Command=command},Text={Text=emphasis&&!row?"<b>"+label+"</b>":label,FontSize=13,Align=TextAnchor.MiddleCenter,Color=UiText},
+                RectTransform={AnchorMin="0 0",AnchorMax="1 1",OffsetMin="1 1",OffsetMax="-1 -1"}},frame);
+        }
+        private static void ThemeInput(CuiElementContainer c,string parent,string name,float x,float y,float w,float h)
+        {
+            ThemePanel(c,parent,name,x,y,x+w,y+h,UiInputEdge);
+            c.Add(new CuiPanel{Image={Color=UiInput},RectTransform={AnchorMin="0 0",AnchorMax="1 1",OffsetMin="1 1",OffsetMax="-1 -1"}},name,name+".Fill");
+        }
         private static void ThemeHeader(CuiElementContainer c,string root,float bottom)
         {
             ThemePanel(c,root,root+".Theme.Header",0f,bottom,1f,1f,UiHeader);
@@ -1110,37 +1160,38 @@ namespace Oxide.Plugins
         {
             if(cmd=="clear"||cmd=="discard"||cmd=="draft delete"&&e.ConfirmDeleteDraft||cmd=="close"&&e.ConfirmClose)return UiDanger;
             if(cmd=="undo"||cmd=="redo"||cmd=="discardactive"||cmd=="draft delete"||cmd.StartsWith("layerdel ",StringComparison.Ordinal))return UiSecondary;
-            if(cmd=="load"||cmd=="preview"||cmd=="apply"&&active)return UiPrimary;
+            if(cmd=="apply"&&active)return UiPrimary;
+            if(cmd=="load"||cmd=="preview"||cmd=="layerkeep"&&active)return UiSelected;
             return active?UiSelected:UiSecondary;
         }
         private static string ModerationButtonColor(ModerationUi ui,string cmd,bool danger)
         {
             if(danger&&cmd!="unban")return UiDanger;
             if(cmd=="filter "+ui.Filter||cmd=="mode "+ui.Mode||cmd=="select "+ui.Target.ToString(CultureInfo.InvariantCulture))return UiSelected;
-            if(cmd=="edit"||cmd=="library"||cmd.StartsWith("set ",StringComparison.Ordinal))return UiPrimary;
+            if(cmd=="edit"||cmd.StartsWith("set ",StringComparison.Ordinal))return UiPrimary;
+            if(cmd=="library"||cmd=="inspect"||cmd=="restore")return UiSelected;
             return UiSecondary;
         }
         private static string LibraryButtonColor(string cmd,bool danger,bool active)
         {
             if(danger&&cmd!="release")return UiDanger;
             if(cmd=="save"||cmd=="restore"||cmd.StartsWith("wear ",StringComparison.Ordinal)||cmd.StartsWith("version ",StringComparison.Ordinal))return UiPrimary;
-            if(cmd.StartsWith("preview ",StringComparison.Ordinal))return UiSecondary;
+            if(cmd.StartsWith("preview ",StringComparison.Ordinal))return UiSelected;
             return active?UiSelected:UiSecondary;
         }
 
         private void ModLabel(CuiElementContainer c,string text,float x,float y,float w,float h,int size=14)
         {
-            c.Add(new CuiLabel{Text={Text=text,FontSize=size,Align=TextAnchor.MiddleLeft,Color=ThemeSection(text)?UiAccent:size<=12?UiMuted:UiText},RectTransform={AnchorMin=A(x,y),AnchorMax=A(x+w,y+h)}},ModRoot);
+            c.Add(new CuiLabel{Text={Text=ThemeLabelText(text),FontSize=size,Align=TextAnchor.MiddleLeft,Color=ThemeSection(text)?UiAccent:size<=12?UiMuted:UiText},RectTransform={AnchorMin=A(x,y),AnchorMax=A(x+w,y+h)}},ModRoot);
         }
         private void ModButton(CuiElementContainer c,ModerationUi ui,string label,string command,float x,float y,float w,float h,bool danger=false)
         {
-            c.Add(new CuiButton{Button={Color=ModerationButtonColor(ui,command,danger),Command=ModCmd(ui,command)},
-                Text={Text=label,FontSize=13,Align=TextAnchor.MiddleCenter,Color=UiText},RectTransform={AnchorMin=A(x,y),AnchorMax=A(x+w,y+h)}},ModRoot);
+            ThemeButton(c,ModRoot,label,ModCmd(ui,command),ModerationButtonColor(ui,command,danger),x,y,w,h,command.StartsWith("select ",StringComparison.Ordinal));
         }
         private void ModInput(CuiElementContainer c,ModerationUi ui,string field,string value,float y)
         {
             string name=ModRoot+"."+field;
-            c.Add(new CuiPanel{Image={Color=UiInput},RectTransform={AnchorMin=A(.42f,y),AnchorMax=A(.95f,y+.052f)}},ModRoot,name);
+            ThemeInput(c,ModRoot,name,.42f,y,.53f,.052f);
             c.Add(new CuiElement{Parent=name,Components={new CuiInputFieldComponent{Text=value,Command=ModCmd(ui,field),CharsLimit=2048,FontSize=13,Align=TextAnchor.MiddleLeft,Color=UiText,NeedsKeyboard=true},new CuiRectTransformComponent{AnchorMin="0.02 0",AnchorMax="0.98 1"}}});
         }
         private static string SafeDisplay(string name)
@@ -1172,7 +1223,7 @@ namespace Oxide.Plugins
             }
             int maxPage=Math.Max(0,(players.Count-1)/10);ui.Page=Math.Max(0,Math.Min(maxPage,ui.Page));
             ModLabel(c,"01   SEARCH USERNAME / STEAMID",.035f,.85f,.35f,.035f,13);
-            c.Add(new CuiPanel{Image={Color=UiInput},RectTransform={AnchorMin=A(.035f,.803f),AnchorMax=A(.385f,.845f)}},ModRoot,"TSA.ModSearch");
+            ThemeInput(c,ModRoot,"TSA.ModSearch",.035f,.803f,.35f,.042f);
             c.Add(new CuiElement{Parent="TSA.ModSearch",Components={new CuiInputFieldComponent{Text=ui.Search,Command=ModCmd(ui,"search"),CharsLimit=64,FontSize=13,Align=TextAnchor.MiddleLeft,Color=UiText,NeedsKeyboard=true},new CuiRectTransformComponent{AnchorMin="0.02 0",AnchorMax="0.98 1"}}});
             ModButton(c,ui,"ALL","filter all",.035f,.754f,.108f,.04f);
             ModButton(c,ui,"ONLINE","filter online",.15f,.754f,.108f,.04f);
@@ -1328,6 +1379,48 @@ namespace Oxide.Plugins
             Handle(p, args);
         }
 
+        // Read-only diagnostic: never changes character appearance, tattoos, or model assets.
+        private static string AppearanceNumber(float value)
+        {
+            return value.ToString("R",CultureInfo.InvariantCulture);
+        }
+        private void AppearanceDiagnostics(BasePlayer p,string[] args)
+        {
+            if(p==null||!p.IsConnected||stopping)return;
+            if(args==null||args.Length!=1){ChatReply(p,"Usage: /tsil appearance");return;}
+            try
+            {
+                Rust.CharacterAppearance active=p.Appearance;
+                Rust.CharacterAppearance requested=p.RequestedAppearance;
+                ChatReply(p,"Appearance diagnostics v0.10.11 | native resolved gender: "+(p.IsFemale?"female":"male")+
+                    " | active empty: "+active.IsEmpty+" | requested empty: "+requested.IsEmpty);
+                ChatReply(p,"Active native appearance: version="+active.version+"; gender="+active.gender+
+                    "; skinTone="+AppearanceNumber(active.skinTone)+"; face="+AppearanceNumber(active.face)+
+                    "; faceVariant="+AppearanceNumber(active.faceVariant));
+                ChatReply(p,"Active hair/eyes: headHair="+AppearanceNumber(active.headHair)+
+                    "; facialHair="+AppearanceNumber(active.facialHair)+"; eyebrows="+AppearanceNumber(active.eyebrows)+
+                    "; hairDye="+AppearanceNumber(active.hairDye)+"; eyeColour="+AppearanceNumber(active.eyeColour)+
+                    "; cosmetics count="+(active.cosmetics==null?0:active.cosmetics.Length));
+                // The native legacy API takes a UInt32; use the low 32 bits of SteamID64.
+                // This is a comparison candidate until verified against the actual client renderer.
+                uint seed=unchecked((uint)(ulong)p.userID);
+                int skinType;
+                float skinColor,skinNumber,meshNumber,hairNumber,dyeNumber,meshSubNumber,eyeNumber;
+                BasePlayer.GetPlayerRandomBodyDetails(seed,out skinType,out skinColor,out skinNumber,
+                    out meshNumber,out hairNumber,out dyeNumber,out meshSubNumber,out eyeNumber);
+                ChatReply(p,"Legacy candidate (low32 seed="+seed.ToString(CultureInfo.InvariantCulture)+
+                    "): skinType="+skinType+"; skinColor="+AppearanceNumber(skinColor)+
+                    "; skinNumber="+AppearanceNumber(skinNumber)+"; meshNumber="+AppearanceNumber(meshNumber));
+                ChatReply(p,"Legacy candidate continued: hairNumber="+AppearanceNumber(hairNumber)+
+                    "; dyeNumber="+AppearanceNumber(dyeNumber)+"; meshSubNumber="+AppearanceNumber(meshSubNumber)+
+                    "; eyeNumber="+AppearanceNumber(eyeNumber)+". Orbit previews use representative geometry; exact appearance reconstruction is not yet available.");
+            }
+            catch(Exception ex)
+            {
+                ChatReply(p,"Character appearance diagnostics failed: "+ex.GetBaseException().Message);
+            }
+        }
+
         private void Handle(BasePlayer p, string[] args)
         {
             if (args != null && args.Length > 0 && args[0].Equals("admin", StringComparison.OrdinalIgnoreCase))
@@ -1345,7 +1438,7 @@ namespace Oxide.Plugins
             if(p!=null&&(args==null||args.Length==0||(args.Length==1&&args[0].Equals("help",StringComparison.OrdinalIgnoreCase)))
                 &&(NativePermission(p)||LibraryPermission(p))&&!PersonalPermission(p))
             {
-                ChatReply(p,"TattooSignArtist 0.9.8: /tattoo or /tsil native opens your own native Rust tattoo editor. /tsil native status shows session status. Native mode is "+(settings.EnableNative3D?"enabled":"disabled")+". /tsil library opens saved tattoos with "+LibraryPerm+". Custom image importing requires "+Perm+".");
+                ChatReply(p,"TattooSignArtist 0.10.11: /tattoo or /tsil native opens your own native Rust tattoo editor. /tsil native status shows session status. Native mode is "+(settings.EnableNative3D?"enabled":"disabled")+". /tsil library opens saved tattoos with "+LibraryPerm+". Custom image importing requires "+Perm+".");
                 return;
             }
             if (!Allowed(p))
@@ -1354,6 +1447,7 @@ namespace Oxide.Plugins
                 return;
             }
             string mode = args == null || args.Length == 0 ? "help" : args[0].ToLowerInvariant();
+            if (mode == "appearance") { AppearanceDiagnostics(p,args); return; }
             if (mode == "perf" || mode == "cache" || mode == "benchmark") { PerformanceCommand(p,args); return; }
             if (mode == "debug" && !CanModerate(p)) { ChatReply(p, "Server diagnostics require "+AdminPerm+"."); return; }
             if (mode == "gui" || mode == "editor") { OpenEditor(p); return; }
@@ -1361,20 +1455,20 @@ namespace Oxide.Plugins
             if (mode == "help")
             {
                 ChatReply(p,
-                    "TattooSignArtist 0.9.8\n" +
+                    "TattooSignArtist 0.10.11\n" +
                     "/tsil library (saved tattoos) | /tsil gui (Creative Studio) | /tattoo or /tsil native (separate native permission) | /tsil native status | /tsil region list | /tsil admin help\n" +
                     "/tsil head <image URL> [fit|stretch|crop] [transparent|#RRGGBB]\n" +
                     "/tsil body <image URL> [fit|stretch|crop] [transparent|#RRGGBB]\n" +
                     "/tsil both <head URL> <body URL> [mode] [background]\n" +
                     "/tsil clear head|body|both\n" +
-                    "/tsil cancel | status | debug | perf | benchmark | cache [clear|warm]\n" +
+                    "/tsil cancel | status | debug | appearance | perf | benchmark | cache [clear|warm]\n" +
                     "Single-region imports preserve the other region. Public HTTPS image URLs and HTTPS redirects supported. " +
                     "Head 512x512; body 2048x1024. Defaults: " + settings.ResizeMode + ", " + settings.BackgroundColor + ".");
                 return;
             }
             if (mode == "status" || mode == "debug")
             {
-                ChatReply(p, "v0.9.8; resize=" + settings.ResizeMode + "; background=" + settings.BackgroundColor + "; auto-resize=" + settings.AutoResizeImages + "; active imports: " + jobs.Count + "/" + settings.MaxConcurrentImports + "; yours: " + jobs.ContainsKey(p.userID) + "; head CRC: " + p.tattooHeadCrc + "; body CRC: " + p.tattooBodyCrc);
+                ChatReply(p, "v0.10.11; resize=" + settings.ResizeMode + "; background=" + settings.BackgroundColor + "; auto-resize=" + settings.AutoResizeImages + "; active imports: " + jobs.Count + "/" + settings.MaxConcurrentImports + "; yours: " + jobs.ContainsKey(p.userID) + "; head CRC: " + p.tattooHeadCrc + "; body CRC: " + p.tattooBodyCrc);
                 if (mode == "debug")
                     Puts("Native API: " + typeof(BasePlayer).Assembly.FullName + "; player=" + p.UserIDString + "; head CRC=" + p.tattooHeadCrc + "; body CRC=" + p.tattooBodyCrc + "; tattoo editor=" + p.HasTattooArtist());
                 return;
@@ -1829,6 +1923,29 @@ namespace Oxide.Plugins
             double sx = (double)dw / sw, sy = (double)dh / sh;
             if (mode != "stretch") sx = sy = mode == "crop" ? Math.Max(sx, sy) : Math.Min(sx, sy);
             double left = (dw - sw * sx) * 0.5, bottom = (dh - sh * sy) * 0.5;
+            if(sx<.75||sy<.75)
+            {
+                // Bounded area-like filtering of downscaled imports, in premultiplied alpha.
+                // Preserve the original bilinear path for enlargement / near-native sizes.
+                int nx=Math.Max(1,Math.Min(8,(int)Math.Ceiling(1.0/sx))),ny=Math.Max(1,Math.Min(8,(int)Math.Ceiling(1.0/sy)));
+                float weight=1f/(nx*ny);
+                for(int y=0;y<dh;y++)
+                {
+                    if(job.Cancelled)return null;
+                    for(int x=0;x<dw;x++)
+                    {
+                        float aa=0,ar=0,ag=0,ab=0;
+                        for(int iy=0;iy<ny;iy++)for(int ix=0;ix<nx;ix++)
+                        {
+                            double u=(x+(ix+.5)/nx-left)/sx,v=(y+(iy+.5)/ny-bottom)/sy;
+                            SamplePremultiplied(source,sw,sh,u,sh-v,weight,ref aa,ref ar,ref ag,ref ab);
+                        }
+                        if(bg.a==255){float remain=Math.Max(0,255-aa);output[y*dw+x]=new Color32(ToByte((ar+remain*bg.r)/255f),ToByte((ag+remain*bg.g)/255f),ToByte((ab+remain*bg.b)/255f),255);}
+                        else if(aa>=.5f)output[y*dw+x]=new Color32(ToByte(ar/aa),ToByte(ag/aa),ToByte(ab/aa),ToByte(aa));
+                    }
+                }
+                return output;
+            }
             // Pixel-center mapping keeps fit/crop centered and avoids a half-pixel shift.
             var x0 = new int[dw]; var x1 = new int[dw]; var fx = new float[dw]; var inside = new bool[dw];
             for (int x = 0; x < dw; x++)
@@ -2017,13 +2134,17 @@ namespace Oxide.Plugins
             public int VX=-1,VY=-1, VisualRevision;
             public int Scale = 100, Rotation = 0, Opacity = 100, X, Y;
             public bool FlipX,FlipY,ConfirmClose,ApplyQueued,StageIsClear,ConfirmDeleteDraft;
-            public int Zoom=100,ZoomX,ZoomY,LayerSlot=-1,LayerRegion=-1;
+            public int Zoom=100,ZoomX=VW/2,ZoomY=VH/2,LayerSlot=-1,LayerRegion=-1;
+            public bool CensorInverted;
             public uint LayerHead,LayerBody;
             public readonly List<PlacementLayer> Layers=new List<PlacementLayer>();
+            public AppliedLayerBatch Applied;
+            public bool Reediting;
             public string SourceName="";
             public float LastProgress;
             public int UiZoom=-1,UiZoomX=-1,UiZoomY=-1;
             public readonly Dictionary<string,string> UiControlKeys=new Dictionary<string,string>();
+            public readonly Dictionary<string,string> SliderNames=new Dictionary<string,string>();
             public string UiStatus;
             public bool UiUrlDirty,PickerPending,PickerReady;
             public int PickerRevision;
@@ -2071,14 +2192,73 @@ namespace Oxide.Plugins
             public int SW,SH,VX,VY,Scale,Rotation,Opacity,X,Y;
             public bool FlipX,FlipY,UsesVisual;
         }
+        // One confirmed personal Apply batch per open editor. No disk recovery path.
+        // The immutable original native PNG is used instead of painting over the
+        // flattened result. Both live texture CRCs must still match.
+        private sealed class AppliedLayerBatch
+        {
+            public int Region;
+            public uint Head,Body;
+            public byte[] Base;
+            public PlacementLayer[] Layers;
+        }
+        private bool AppliedMatches(Editor e,BasePlayer target)
+        {
+            return settings.EnableAppliedLayerEditing&&!e.Remote&&e.Applied!=null&&target!=null&&
+                target.tattooHeadCrc==e.Applied.Head&&target.tattooBodyCrc==e.Applied.Body;
+        }
+        private void BeginAppliedEdit(BasePlayer p,Editor e)
+        {
+            if(e.Remote||!settings.EnableAppliedLayerEditing||e.Busy||e.RenderJob!=null||e.PendingRender||e.PreviewTimer!=null||HasUnsaved(e))
+            {e.Message="Apply or discard the current design and wait for processing first.";DrawEditor(p,e);return;}
+            var target=EditTarget(e);
+            if(!AppliedMatches(e,target)||LibraryLocked(e.Owner))
+            {e.Applied=null;e.Message="No editable applied batch on the unchanged, non-quarantined tattoo base.";DrawEditor(p,e);return;}
+            var saved=e.Applied;
+            ResetDesign(e);e.Reediting=true;e.LayerRegion=saved.Region;e.LayerHead=saved.Head;e.LayerBody=saved.Body;
+            e.Layers.AddRange(saved.Layers);
+            var first=saved.Layers[0];e.Visual=first.Map;e.Gender=first.Gender;e.Side=first.View;e.Area=CopyRegion(first.Area);e.Name=e.Area.Texture;e.Zoom=100;e.UiOpen=false;
+            e.Message="Editing last applied batch. Select a layer, move it or remove it; Apply replaces this batch.";
+            DrawEditor(p,e);ScheduleVisualPreview(p,e);
+        }
+        private void DuplicateActive(Editor e)
+        {
+            if(!ActivePlaced(e)||e.StageIsClear||e.Layers.Count+2>settings.MaxDraftLayers||!DesignMatchesBase(e)||!CanPickRegion(e,RegionIndex(e.Area)))
+            {e.Message="Select a placed image and leave room for another layer first.";return;}
+            if(e.LayerRegion<0){var target=EditTarget(e);e.LayerRegion=RegionIndex(e.Area);e.LayerHead=target.tattooHeadCrc;e.LayerBody=target.tattooBodyCrc;}
+            int slot=e.LayerSlot<0?e.Layers.Count:Math.Min(e.LayerSlot,e.Layers.Count);
+            e.Layers.Insert(slot,SnapshotLayer(e));e.LayerSlot=slot+1;
+            Invalidate(e);e.Message="Layer duplicated. Move or transform the active copy.";
+        }
+        // Hit-test the same fit/crop/rotation/flip transform as ProjectTattoo.
+        // Cross-view selections remain available through the explicit layer list.
+        private int HitLayer(Editor e,int x,int y)
+        {
+            if(!settings.EnableDirectLayerSelection||e.Source!=null||e.Visual==null||e.StageIsClear)return -1;
+            int picked=e.Visual.Pick[y*VW+x];if(picked<0)return -1;
+            for(int i=e.Layers.Count-1;i>=0;i--)
+            {
+                var l=e.Layers[i];
+                if(l.Map==null||l.Gender!=e.Gender||l.View!=e.Side||l.Opacity==0||l.Source==null||l.SW<1||l.SH<1||RegionIndex(l.Area)!=(picked<VHead?0:1))continue;
+                double box=72*l.Scale/100.0,sx=box/l.SW,sy=box/l.SH;
+                if(l.Mode!="stretch")sx=sy=l.Mode=="crop"?Math.Max(sx,sy):Math.Min(sx,sy);
+                double a=l.Rotation*Math.PI/180,co=Math.Cos(a),si=Math.Sin(a),dx=x+.5-l.VX-l.X,dy=y+.5-l.VY-l.Y;
+                double rx=co*dx+si*dy,ry=-si*dx+co*dy;
+                if(Math.Abs(rx)>box*.5||Math.Abs(ry)>box*.5)continue;
+                float sa=0,sr=0,sg=0,sb=0;
+                SampleTransform(l.Source,l.SW,l.SH,rx,ry,co,si,sx,sy,l.Opacity/100f,l.FlipX,l.FlipY,box*.5,1,ref sa,ref sr,ref sg,ref sb);
+                if(sa>=8)return i;
+            }
+            return -1;
+        }
         private static Region CopyRegion(Region r)
         {return new Region{Texture=r.Texture,Side=r.Side,X=r.X,Y=r.Y,Width=r.Width,Height=r.Height};}
         private bool ActivePlaced(Editor e)
         {return e.Source!=null&&ValidRegion(e.Area)&&(e.Visual==null||e.VX>=0&&e.VY>=0);}
         private bool CanRenderDesign(Editor e)
-        {return ActivePlaced(e)||e.Layers.Count>0;}
+        {return ActivePlaced(e)||e.Layers.Count>0||e.Reediting;}
         private bool HasUnsaved(Editor e)
-        {return e.HasStage||e.Layers.Count>0||e.Source!=null||e.ApplyQueued;}
+        {return e.HasStage||e.Layers.Count>0||e.Source!=null||e.ApplyQueued||e.Reediting;}
         private PlacementLayer SnapshotLayer(Editor e)
         {
             return new PlacementLayer{Map=e.Visual,UsesVisual=e.Visual!=null,Area=CopyRegion(e.Area),Gender=e.Gender,View=e.Side,Mode=e.Mode,
@@ -2097,12 +2277,14 @@ namespace Oxide.Plugins
             foreach(var layer in e.Layers)
                 if(layer.Source!=null&&seen.Add(layer.Source))bytes+=(long)layer.Source.Length*4;
             if(e.Source!=null&&e.Source!=except&&seen.Add(e.Source))bytes+=(long)e.Source.Length*4;
+            if(e.Applied!=null)foreach(var layer in e.Applied.Layers)
+                if(layer.Source!=null&&seen.Add(layer.Source))bytes+=(long)layer.Source.Length*4;
             return bytes;
         }
         private bool DesignMatchesBase(Editor e)
         {
             var target=EditTarget(e);
-            return e.LayerRegion<0||(target!=null&&target.tattooHeadCrc==e.LayerHead&&target.tattooBodyCrc==e.LayerBody);
+            return (!e.Reediting||AppliedMatches(e,target))&&(e.LayerRegion<0||(target!=null&&target.tattooHeadCrc==e.LayerHead&&target.tattooBodyCrc==e.LayerBody));
         }
         private bool CanPickRegion(Editor e,int n)
         {
@@ -2117,7 +2299,7 @@ namespace Oxide.Plugins
         }
         private void ResetDesign(Editor e,bool keepSource=false)
         {
-            e.Layers.Clear();e.LayerRegion=-1;e.LayerHead=e.LayerBody=0;ResetActive(e,keepSource);
+            e.Reediting=false;e.Layers.Clear();e.LayerRegion=-1;e.LayerHead=e.LayerBody=0;ResetActive(e,keepSource);
             Invalidate(e);ReleasePreview(e);
         }
         private bool KeepActiveLayer(Editor e)
@@ -2162,10 +2344,19 @@ namespace Oxide.Plugins
         {
             if(e.Visual==null)return;
             if(e.StageIsClear){e.Message="Apply or discard the staged clear before changing zoom.";return;}
-            e.Zoom=zoom;e.ZoomX=e.VX>=0?e.VX+e.X:VW/2;e.ZoomY=e.VY>=0?e.VY+e.Y:VH/2;
+            if(e.Zoom==100&&zoom>100&&e.VX>=0){e.ZoomX=e.VX+e.X;e.ZoomY=e.VY+e.Y;}
+            e.Zoom=zoom;if(zoom==100){e.ZoomX=VW/2;e.ZoomY=VH/2;}
             Invalidate(e);ReleasePreview(e);e.UiOpen=false;
-            e.Message=zoom==100?"Full body view.":"Zoomed on selected placement. Use 100% to return to full view.";
+            e.Message=zoom==100?"Full body view.":"Zoomed view. Drag PAN to move vertically.";
         }
+        private void SetCameraPan(Editor e,int pan)
+        {
+            if(e.Visual==null||e.StageIsClear)return;
+            int height=CropHeight(e);int top=SliderNumber(pan/100f,0,VH-height);
+            e.ZoomY=top+height/2;Invalidate(e);ReleasePreview(e);e.UiOpen=false;
+        }
+        private static float PanFraction(int top,int height)
+        {return height>=VH?.5f:1f-top/(float)(VH-height);}
         private sealed class DraftData
         {
             public uint Head,Body;
@@ -2230,7 +2421,7 @@ namespace Oxide.Plugins
                     layer.Scale=reader.ReadInt32();layer.Rotation=reader.ReadInt32();layer.Opacity=reader.ReadInt32();layer.X=reader.ReadInt32();layer.Y=reader.ReadInt32();layer.FlipX=reader.ReadBoolean();layer.FlipY=reader.ReadBoolean();
                     string parsed;
                     if(!ValidRegion(layer.Area)||RegionIndex(layer.Area)!=draft.Region||!TryMode(layer.Mode,out parsed)||
-                        (layer.Gender!="male"&&layer.Gender!="female")||(layer.View!="front"&&layer.View!="back"&&layer.View!="side-a"&&layer.View!="side-b")||
+                        (layer.Gender!="male"&&layer.Gender!="female")||!IsModelView(layer.View)||
                         layer.Name.Length>80||layer.SW<1||layer.SH<1||layer.SW>8192||layer.SH>8192||(long)layer.SW*layer.SH>4194304||
                         layer.Scale<1||layer.Scale>500||layer.Rotation<0||layer.Rotation>=360||layer.Opacity<0||layer.Opacity>100)
                         throw new InvalidDataException("Invalid draft layer.");
@@ -2268,12 +2459,14 @@ namespace Oxide.Plugins
             DraftData draft=null;
             if(operation=="save")
             {
+                if(e.Reediting){e.Message="Apply or discard the applied-batch edit before saving a draft.";DrawEditor(p,e);return;}
                 if(!CanRenderDesign(e)||e.StageIsClear||!DesignMatchesBase(e))
                 {e.Message="Place an image on an unchanged base before saving a draft.";DrawEditor(p,e);return;}
                 var layers=DesignLayers(e);
                 if(layers.Length>settings.MaxDraftLayers){e.Message="Too many layers for a draft.";DrawEditor(p,e);return;}
                 var target=EditTarget(e);draft=new DraftData{Head=target.tattooHeadCrc,Body=target.tattooBodyCrc,Region=RegionIndex(e.Area),Layers=layers};
             }
+            if(operation=="load")e.Applied=null; // Avoid retaining a second full source stack during draft load.
             e.Busy=true;e.RenderJob=new Job();e.Message=operation=="save"?"Saving draft...":operation=="delete"?"Deleting draft...":"Loading draft...";DrawEditor(p,e);
             try{e.Render=ServerMgr.Instance.StartCoroutine(DraftRoutine(p,e,operation,draft,e.RenderJob));}
             catch(Exception ex){e.Busy=false;e.RenderJob=null;e.Message="Draft operation failed: "+ex.Message;DrawEditor(p,e);}
@@ -2421,7 +2614,21 @@ namespace Oxide.Plugins
             var e=new Editor{Player=actor,Owner=actor.userID,Target=target,TargetId=target.userID,Remote=true,
                 Last=Time.realtimeSinceStartup,Mode=settings.ResizeMode};
             editors[actor.userID]=e;RecordCapacity();WakePump(editorPrunePump);
-            QueueVisualChange(actor,e,"male","front",true);
+            QueueVisualChange(actor,e,DefaultMannequinGender(target),DefaultModelView(),true);
+        }
+        private string DefaultMannequinGender(BasePlayer target)
+        {
+            if(settings.AutoSelectMannequinGender&&target!=null)
+                try{return target.IsFemale?"female":"male";}catch(Exception){ }
+            return "male";
+        }
+        private string LibraryMannequinGender(LibraryUi ui)
+        {
+            if(!settings.AutoSelectMannequinGender)return "male";
+            if(ui.Actor!=null&&ui.Actor.userID==ui.Target)return DefaultMannequinGender(ui.Actor);
+            foreach(var p in BasePlayer.activePlayerList)if(p!=null&&p.userID==ui.Target)return DefaultMannequinGender(p);
+            foreach(var p in BasePlayer.sleepingPlayerList)if(p!=null&&p.userID==ui.Target)return DefaultMannequinGender(p);
+            return "male"; // Offline target with no live/sleeping entity; manual selection remains available.
         }
         private void OpenEditor(BasePlayer p)
         {
@@ -2433,7 +2640,7 @@ namespace Oxide.Plugins
             if (editors.Count >= settings.MaxOpenEditors || jobs.ContainsKey(p.userID)) { admissionRejected++;ChatReply(p,"Editor limit reached or import already active."); return; }
             if(!ReserveSessions(editors.Count+1,activeLibraryPreviews.Count)){ChatReply(p,"Server session reservation limit reached.");return;}
             e = new Editor { Player=p, Owner=p.userID, Last=Time.realtimeSinceStartup, Mode=settings.ResizeMode };
-            editors[p.userID]=e;RecordCapacity();WakePump(editorPrunePump); QueueVisualChange(p,e,"male","front",true);
+            editors[p.userID]=e;RecordCapacity();WakePump(editorPrunePump); QueueVisualChange(p,e,DefaultMannequinGender(p),DefaultModelView(),true);
         }
         private void ReleasePreview(Editor e)
         {
@@ -2482,9 +2689,9 @@ namespace Oxide.Plugins
         private static string A(float x,float y) { return F(x)+" "+F(y); }
         private static string Cmd(Editor e,string cmd) { return EditorCommand+e.Token+" "+cmd; }
         private void Label(CuiElementContainer c,string t,float x,float y,float w,float h,int size=14,TextAnchor align=TextAnchor.MiddleLeft,string color=UiText)
-        { c.Add(new CuiLabel { Text={Text=t,FontSize=size,Align=align,Color=ThemeSection(t)?UiAccent:size<=12&&color==UiText?UiMuted:color},RectTransform={AnchorMin=A(x,y),AnchorMax=A(x+w,y+h)} },"TSA.Controls.Content"); }
+        { c.Add(new CuiLabel { Text={Text=ThemeLabelText(t),FontSize=size,Align=align,Color=ThemeSection(t)?UiAccent:size<=12&&color==UiText?UiMuted:color},RectTransform={AnchorMin=A(x,y),AnchorMax=A(x+w,y+h)} },"TSA.Controls.Content"); }
         private void Btn(CuiElementContainer c,Editor e,string text,string cmd,float x,float y,float w,float h,bool active=false)
-        { c.Add(new CuiButton { Button={Color=EditorButtonColor(e,cmd,active),Command=Cmd(e,cmd)},Text={Text=text,FontSize=13,Align=TextAnchor.MiddleCenter,Color=UiText},RectTransform={AnchorMin=A(x,y),AnchorMax=A(x+w,y+h)} },"TSA.Controls.Content"); }
+        { ThemeButton(c,"TSA.Controls.Content",text,Cmd(e,cmd),EditorButtonColor(e,cmd,active),x,y,w,h,cmd.StartsWith("layeredit ",StringComparison.Ordinal)); }
                 // Mesh-derived, orthographic projection maps generated from the supplied client meshes.
         private const int VW=320,VH=512,VHead=512*512,VBody=2048*1024;
         private const int PickStep=10;
@@ -2492,15 +2699,18 @@ namespace Oxide.Plugins
         private sealed class VisualMap
         {
             public int[] Pick, Offsets, Atlas;
+            public int[] SampleXY; // Optional per-atlas-texel subpixel screen coordinate (TSA6).
             public Color32[] Base;
             public byte[] BasePng;
+            public byte[] TattooShade; // Original grayscale lighting, shared with this view.
+            public string TextureWarning;
             public List<HitCell> Hits;
             // Full-view JSON batches are cached on the main thread, using only
             // a placeholder for the per-session token and picker revision.
             public readonly Dictionary<int,string> PickerTemplates=new Dictionary<int,string>();
             public long PickerTemplateBytes;
             public long LastUse;
-            public long Bytes { get { return 4L*(Pick.Length+Offsets.Length+Atlas.Length+Base.Length)+Hits.Count*160L+(BasePng==null?0:BasePng.Length)+PickerTemplateBytes; } }
+            public long Bytes { get { return 4L*(Pick.Length+Offsets.Length+Atlas.Length+Base.Length)+Hits.Count*160L+(BasePng==null?0:BasePng.Length)+(TattooShade==null?0:TattooShade.Length)+PickerTemplateBytes+(SampleXY==null?0:4L*SampleXY.Length); } }
         }
         private sealed class HistoryEntry { public int Region; public byte[] Data; }
         private readonly Dictionary<string,VisualMap> modelCache=new Dictionary<string,VisualMap>();
@@ -2542,7 +2752,7 @@ namespace Oxide.Plugins
         private long uiJsonTicks,uiJsonMax,uiPublishTicks,uiPublishMax,uiControlSkipped,uiControlUpdated,uiStatusSkipped;
         private long pickerHits,pickerMisses,pickerBatches,pickerButtons,pickerGeometryTicks,pickerGeometryMax,pickerBatchMax;
         private static string[] AllMapKeys()
-        {return new[]{"male-front","female-front","male-back","female-back","male-side-a","male-side-b","female-side-a","female-side-b"};}
+        {return new[]{"male-"+OrbitKey(0),"female-"+OrbitKey(0)};}
         private VisualMap FindVisualMap(string key)
         {
             VisualMap map;
@@ -2552,9 +2762,40 @@ namespace Oxide.Plugins
             {
                 if(e.Visual!=null&&e.Gender+"-"+e.Side==key)return e.Visual;
                 foreach(var layer in e.Layers)if(layer.Map!=null&&layer.Gender+"-"+layer.View==key)return layer.Map;
+                if(e.Applied!=null)foreach(var layer in e.Applied.Layers)if(layer.Map!=null&&layer.Gender+"-"+layer.View==key)return layer.Map;
             }
             return null;
         }
+        private string DefaultModelView()
+        {return OrbitKey(0);}
+        private static bool IsOrbitView(string view)
+        {
+            if(view==null||!view.StartsWith("orbit",StringComparison.Ordinal))return false;
+            bool bare=view.EndsWith("n",StringComparison.Ordinal);int len=view.Length-(bare?1:0);
+            if(len!=8&&len!=12)return false;
+            int angle,encoded=90;
+            if(!int.TryParse(view.Substring(5,3),NumberStyles.None,CultureInfo.InvariantCulture,out angle)||angle<0||angle>=360||angle%30!=0)return false;
+            if(len==12&&(view[8]!='p'||!int.TryParse(view.Substring(9,3),NumberStyles.None,CultureInfo.InvariantCulture,out encoded)))return false;
+            int pitch=encoded-90;
+            return (pitch==0||pitch==45||pitch==-45||pitch==90||pitch==-90)&&view==OrbitKey(angle,pitch,bare);
+        }
+        private static bool IsModelView(string view)
+        {return view=="front"||view=="back"||view=="side-a"||view=="side-b"||IsOrbitView(view);}
+        private static string OrbitKey(int angle,int pitch=0,bool bare=true)
+        {
+            angle=(angle%360+360)%360;if(Math.Abs(pitch)==90)angle=0;
+            return "orbit"+angle.ToString("000",CultureInfo.InvariantCulture)+(pitch==0?"":"p"+(pitch+90).ToString("000",CultureInfo.InvariantCulture))+(bare?"n":"");
+        }
+        private static int ViewAngle(string view)
+        {return IsOrbitView(view)?int.Parse(view.Substring(5,3),CultureInfo.InvariantCulture):view=="back"?180:view=="side-a"?90:view=="side-b"?270:0;}
+        private static int ViewPitch(string view)
+        {return IsOrbitView(view)&&view.Length>=12?int.Parse(view.Substring(9,3),CultureInfo.InvariantCulture)-90:0;}
+        private static bool IsBareOrbit(string view)
+        {return IsOrbitView(view)&&view.EndsWith("n",StringComparison.Ordinal);}
+        private bool ShowCensor(bool inverted)
+        {return settings.EnablePreviewCensorship&&(settings.DefaultPreviewCensorship!=inverted);}
+        private static string LegacyView(string view)
+        {int angle=ViewAngle(view);return angle<45||angle>=315?"front":angle<135?"side-a":angle<225?"back":"side-b";}
         private void RequestVisualMap(string key,bool priority)
         {
             if(stopping||FindVisualMap(key)!=null||mapFailures.ContainsKey(key))return;
@@ -2564,7 +2805,10 @@ namespace Oxide.Plugins
             if(priority)mapQueue.Insert(0,key);else mapQueue.Add(key);WakePump(mapPump);
         }
         private void QueueAllVisualMaps()
-        {foreach(string key in AllMapKeys())RequestVisualMap(key,false);}
+        {
+            foreach(string key in AllMapKeys())RequestVisualMap(key,false);
+            // Remaining views are loaded only when requested.
+        }
         private bool TryAcquireVisualMap(string key,out VisualMap map,out string error)
         {
             map=FindVisualMap(key);error=null;
@@ -2583,8 +2827,11 @@ namespace Oxide.Plugins
             if(e.LoadingUiOpen||!EditorAllowed(p,e))return;
             CancelPickerUi(e);CuiHelper.DestroyUi(p,EditorRoot);var c=new CuiElementContainer();
             c.Add(new CuiPanel{Image={Color=UiBackground},RectTransform={AnchorMin="0.31 0.40",AnchorMax="0.69 0.60"},CursorEnabled=true},"Overlay",EditorRoot);
-            c.Add(new CuiLabel{Text={Text="TATTOO SIGN ARTIST / CREATIVE STUDIO\nLoading character view...",FontSize=16,Align=TextAnchor.MiddleCenter,Color=UiText},RectTransform={AnchorMin="0.04 0.35",AnchorMax="0.96 0.96"}},EditorRoot);
-            c.Add(new CuiButton{Button={Color=UiSecondary,Command=Cmd(e,"close")},Text={Text="CANCEL",FontSize=13,Align=TextAnchor.MiddleCenter,Color=UiText},RectTransform={AnchorMin="0.32 0.08",AnchorMax="0.68 0.32"}},EditorRoot);
+            ThemeCard(c,EditorRoot,EditorRoot+".Loading.Card",0,0,1,1);
+            ThemePanel(c,EditorRoot,EditorRoot+".Loading.Accent",0,.96f,1,1,UiAccent);
+            c.Add(new CuiLabel{Text={Text=ThemeTitle(e.Remote?"ADMIN STUDIO":"CREATIVE STUDIO"),FontSize=16,Align=TextAnchor.MiddleCenter,Color=UiText},RectTransform={AnchorMin="0.04 0.65",AnchorMax="0.96 0.94"}},EditorRoot);
+            c.Add(new CuiLabel{Text={Text="Loading character view...",FontSize=14,Align=TextAnchor.MiddleCenter,Color=UiMuted},RectTransform={AnchorMin="0.04 0.35",AnchorMax="0.96 0.65"}},EditorRoot);
+            ThemeButton(c,EditorRoot,"CANCEL",Cmd(e,"close"),UiSecondary,.32f,.08f,.36f,.24f);
             SendUi(p,c);e.LoadingUiOpen=true;e.UiOpen=false;
         }
         private void PollVisualMaps()
@@ -2601,6 +2848,7 @@ namespace Oxide.Plugins
                     {
                         var map=task.GetAwaiter().GetResult();
                         if(map.Base==null)DecodeVisualMapPng(map); // Unsupported format fallback, main thread only.
+                        if(map.TextureWarning!=null)PrintWarning("Textured mannequin "+key+": "+map.TextureWarning);
                         map.LastUse=++useClock;modelCache[key]=map;TrimCache();mapLoadCount++;
                     }
                     catch(Exception ex){mapFailures[key]=ex.GetBaseException().Message;mapLoadFailures++;PrintWarning("Visual map "+key+": "+mapFailures[key]);}
@@ -2618,7 +2866,9 @@ namespace Oxide.Plugins
                 string key=e.PendingViewKey,error;VisualMap map;
                 bool found=TryAcquireVisualMap(key,out map,out error);
                 if(!found&&error==null){if(Time.realtimeSinceStartup<=e.ViewLoadDeadline)continue;error="Character view load timed out";}
-                bool initial=e.InitialMapWait;e.PendingViewKey=null;e.InitialMapWait=false;e.LoadingUiOpen=false;
+                bool initial=e.InitialMapWait;
+                // Do not substitute another geometry when a map is missing. Initial failures use the UV editor.
+                e.PendingViewKey=null;e.InitialMapWait=false;e.LoadingUiOpen=false;
                 if(!EditorReady(p,e)){CloseEditorSession(e);continue;}
                 long started=Stopwatch.GetTimestamp();
                 try
@@ -2639,12 +2889,12 @@ namespace Oxide.Plugins
             {
                 string key=mapQueue[0];mapQueue.RemoveAt(0);
                 if(FindVisualMap(key)!=null||mapFailures.ContainsKey(key))continue;
-                string folder=visualMapFolder;bool managed=settings.EnableManagedPreviewPng;loadingMapKey=key;loadingMapEpoch=mapEpoch;cacheMisses++;
+                string folder=visualMapFolder;bool managed=settings.EnableManagedPreviewPng;bool textured=settings.EnableTexturedMannequin;loadingMapKey=key;loadingMapEpoch=mapEpoch;cacheMisses++;
                 try
                 {
                     loadingMap=Task.Run(()=>{
                         long started=Stopwatch.GetTimestamp();
-                        try{var map=ReadVisualMapData(folder,key);map.Base=DecodePreviewOnWorker(map.BasePng,VW,VH,1048576,managed);if(map.Base!=null)ThemeMapBackground(map);return map;}
+                        try{var map=ReadVisualMapData(folder,key);map.Base=DecodePreviewOnWorker(map.BasePng,VW,VH,1048576,managed);if(map.Base!=null){if(textured)TryLoadTexturedMannequin(map,folder,key);ThemeMapBackground(map);}return map;}
                         finally{Interlocked.Add(ref mapWorkerTicks,Stopwatch.GetTimestamp()-started);}
                     });
                 }
@@ -2655,7 +2905,7 @@ namespace Oxide.Plugins
         }
         private static string Ms(long ticks)
         {return (ticks*1000.0/Stopwatch.Frequency).ToString("0.0",CultureInfo.InvariantCulture);}
-        private static void BuildIndex(VisualMap map,int[] project)
+        private static void BuildIndex(VisualMap map,int[] project,int[] subpixel=null)
         {
             int n=VW*VH;map.Offsets=new int[n+1];
             for(int i=0;i<project.Length;i++)
@@ -2664,11 +2914,15 @@ namespace Oxide.Plugins
                 if(pick>=0&&(pick<VHead)==(i<VHead))map.Offsets[screen+1]++;
             }
             for(int i=1;i<=n;i++)map.Offsets[i]+=map.Offsets[i-1];
-            map.Atlas=new int[map.Offsets[n]];var cursor=(int[])map.Offsets.Clone();
+            map.Atlas=new int[map.Offsets[n]];if(subpixel!=null)map.SampleXY=new int[map.Atlas.Length];var cursor=(int[])map.Offsets.Clone();
             for(int i=0;i<project.Length;i++)
             {
                 int screen=project[i];if(screen<0)continue;int pick=map.Pick[screen];
-                if(pick>=0&&(pick<VHead)==(i<VHead))map.Atlas[cursor[screen]++]=i;
+                if(pick>=0&&(pick<VHead)==(i<VHead))
+                {
+                    int j=cursor[screen]++;map.Atlas[j]=i;
+                    if(subpixel!=null){int packed=subpixel[i];int sx=packed&65535,sy=(int)((uint)packed>>16);if(sx/64!=screen%VW||sy/64!=screen/VW)throw new InvalidDataException("Subpixel map coordinate mismatch.");map.SampleXY[j]=packed;}
+                }
             }
             map.Hits=new List<HitCell>();
             for(int y=0;y<VH;y+=PickStep)for(int x=0;x<VW;x+=PickStep)
@@ -2684,7 +2938,7 @@ namespace Oxide.Plugins
             if(!args[0].Equals("benchmark",StringComparison.OrdinalIgnoreCase)&&!CanModerate(p)){ChatReply(p,"Server performance diagnostics and cache management require "+AdminPerm+".");return;}
             if(args[0].Equals("cache",StringComparison.OrdinalIgnoreCase)&&args.Length==2)
             {
-                if(args[1].Equals("clear",StringComparison.OrdinalIgnoreCase)){mapEpoch++;mapQueue.Clear();mapFailures.Clear();modelCache.Clear();ChatReply(p,"Cache cleared; open editors retain their maps. /tsil cache warm queues all eight views.");return;}
+                if(args[1].Equals("clear",StringComparison.OrdinalIgnoreCase)){mapEpoch++;mapQueue.Clear();mapFailures.Clear();modelCache.Clear();ChatReply(p,"Cache cleared; open editors retain their maps. /tsil cache warm queues the two default front views.");return;}
                 if(args[1].Equals("warm",StringComparison.OrdinalIgnoreCase)){mapFailures.Clear();QueueAllVisualMaps();ChatReply(p,"Visual map warmup queued; /tsil perf shows progress.");return;}
             }
             if(args[0].Equals("benchmark",StringComparison.OrdinalIgnoreCase))
@@ -2716,12 +2970,14 @@ namespace Oxide.Plugins
             using(var zip=new System.IO.Compression.GZipStream(file,System.IO.Compression.CompressionMode.Decompress))
             using(var r=new BinaryReader(zip))
             {
-                if(r.ReadInt32()!=0x54534135||r.ReadInt32()!=VW||r.ReadInt32()!=VH||r.ReadInt32()!=VHead+VBody)throw new Exception("Invalid visual map header.");
-                map.Pick=ReadMapInts(r,VW*VH);var project=ReadMapInts(r,VHead+VBody);
+                int magic=r.ReadInt32();
+                if((magic!=0x54534135&&magic!=0x54534136)||r.ReadInt32()!=VW||r.ReadInt32()!=VH||r.ReadInt32()!=VHead+VBody)throw new Exception("Invalid visual map header.");
+                if(IsOrbitView(key.Substring(key.IndexOf('-')+1))!=(magic==0x54534136))throw new InvalidDataException("Unexpected map generation for this view.");
+                map.Pick=ReadMapInts(r,VW*VH);var project=ReadMapInts(r,VHead+VBody);var subpixel=magic==0x54534136?ReadMapInts(r,VHead+VBody):null;
                 if(zip.ReadByte()!=-1)throw new Exception("Unexpected visual map data.");
                 foreach(int at in map.Pick)if(at < -1 || at>=VHead+VBody)throw new Exception("Invalid pick index.");
                 foreach(int at in project)if(at < -1 || at>=VW*VH)throw new Exception("Invalid projection index.");
-                BuildIndex(map,project);
+                BuildIndex(map,project,subpixel);
             }
             // Asset bytes are read in the worker, with a bounded file size.
             using(var png=File.OpenRead(stem+".png"))
@@ -2836,6 +3092,29 @@ namespace Oxide.Plugins
             finally{if(t!=null)UnityEngine.Object.Destroy(t);}
             ThemeMapBackground(map);
         }
+        // Optional preview-only texture pack; never changes Pick, Offsets, Atlas or native output.
+        // Called on the existing map worker, with a bounded file read and no Unity API calls.
+        private static void TryLoadTexturedMannequin(VisualMap map,string folder,string key)
+        {
+            try
+            {
+                string path=Path.Combine(folder,"textured",key+".png");
+                if(!File.Exists(path))return;
+                byte[] raw;
+                using(var fs=File.OpenRead(path))using(var r=new BinaryReader(fs))
+                {
+                    if(fs.Length<57||fs.Length>1048576)throw new InvalidDataException("Invalid optional PNG length.");
+                    raw=r.ReadBytes((int)fs.Length);
+                    if(raw.Length!=fs.Length)throw new EndOfStreamException();
+                }
+                var pixels=TryDecodePreviewPng(raw,VW,VH,1048576);
+                if(pixels==null)throw new InvalidDataException("Unsupported optional PNG format.");
+                var shade=new byte[map.Base.Length];
+                for(int i=0;i<shade.Length;i++)shade[i]=map.Base[i].r;
+                map.TattooShade=shade;map.Base=pixels;map.BasePng=raw;
+            }
+            catch(Exception ex){map.TextureWarning=ex.GetBaseException().Message+"; original view retained.";}
+        }
         private static void ThemeMapBackground(VisualMap map)
         {
             bool changed=false;
@@ -2855,7 +3134,7 @@ namespace Oxide.Plugins
         }
         private void SetVisual(Editor e,VisualMap map,string gender,string view)
         {
-            Invalidate(e);ReleasePreview(e);e.Visual=map;e.Gender=gender;e.Side=view;e.VX=e.VY=-1;e.X=e.Y=0;e.Zoom=100;e.UiOpen=false;int n=e.LayerRegion<0?1:e.LayerRegion;e.Name=n==0?"head":"body";e.Area=new Region{Texture=e.Name,Width=WidthFor(n),Height=HeightFor(n)};e.Message="Click a location on the body, then load an image or press Preview.";
+            Invalidate(e);ReleasePreview(e);e.Visual=map;e.Gender=gender;e.Side=view;e.VX=e.VY=-1;e.X=e.Y=0;e.UiOpen=false;int n=e.LayerRegion<0?1:e.LayerRegion;e.Name=n==0?"head":"body";e.Area=new Region{Texture=e.Name,Width=WidthFor(n),Height=HeightFor(n)};e.Message="Click a location on the body, then load an image or press Preview.";
         }
         private static Color32[] MakeBodyPreview(VisualMap map,Color32[] head,Color32[] body)
         {
@@ -2863,7 +3142,7 @@ namespace Oxide.Plugins
             for(int i=0;i<map.Pick.Length;i++)
             {
                 int at=map.Pick[i];if(at<0)continue;Color32 p=at<VHead?head[at]:body[at-VHead];if(p.a==0)continue;
-                int dst=(VH-1-i/VW)*VW+i%VW;Color32 b=result[dst];float a=p.a/255f;float shade=b.r/255f;
+                int dst=(VH-1-i/VW)*VW+i%VW;Color32 b=result[dst];float a=p.a/255f;float shade=(map.TattooShade==null?b.r:map.TattooShade[dst])/255f;
                 result[dst]=new Color32(ToByte(b.r*(1-a)+p.r*a*shade),ToByte(b.g*(1-a)+p.g*a*shade),ToByte(b.b*(1-a)+p.b*a*shade),255);
             }return result;
         }
@@ -3123,6 +3402,25 @@ namespace Oxide.Plugins
                     int screen=y*VW+x,begin=map.Offsets[screen],end=map.Offsets[screen+1];
                     if(begin==end||(map.Pick[screen]<VHead)!=(region==0))continue;
                     candidates+=end-begin;
+                    if(map.SampleXY!=null)
+                    {
+                        // Approximate the local native texel footprint instead of filtering a full GUI pixel.
+                        double footprint=Math.Max(.08,Math.Min(1.0,1.0/Math.Sqrt(end-begin)));
+                        int nSamples=clear?1:Math.Max(1,Math.Min(4,(int)Math.Ceiling(footprint/Math.Max(.0001,Math.Min(sx,sy)))));
+                        for(int j=begin;j<end;j++)
+                        {
+                            int packed=map.SampleXY[j],i=map.Atlas[j]-offset;
+                            double ax=((packed&65535)+.5)/64.0-px,ay=(((uint)packed>>16)+.5)/64.0-py;
+                            double tx=co*ax+si*ay,ty=-si*ax+co*ay;
+                            if(Math.Abs(tx)>box*.5+.71||Math.Abs(ty)>box*.5+.71)continue;
+                            if(clear){if(Math.Abs(tx)<=box*.5&&Math.Abs(ty)<=box*.5)dst[i]=new Color32(0,0,0,0);continue;}
+                            float aa=0,ar=0,ag=0,ab=0;
+                            SampleTransform(src,sw,sh,tx,ty,co,si,sx,sy,op,flipX,flipY,box*.5,nSamples,ref aa,ref ar,ref ag,ref ab,footprint);
+                            if(aa<.001f)continue;Color32 old=dst[i];float baseAlpha=old.a*(1-aa/255f),outAlpha=aa+baseAlpha;
+                            dst[i]=new Color32(ToByte((ar+baseAlpha*old.r)/outAlpha),ToByte((ag+baseAlpha*old.g)/outAlpha),ToByte((ab+baseAlpha*old.b)/outAlpha),ToByte(outAlpha));
+                        }
+                        continue;
+                    }
                     double dx=x+.5-px,dy=y+.5-py,rx=co*dx+si*dy,ry=-si*dx+co*dy;
                     if(Math.Abs(rx)>box*.5+.71||Math.Abs(ry)>box*.5+.71)continue;
                     if(clear){if(Math.Abs(rx)<=box*.5&&Math.Abs(ry)<=box*.5)for(int j=begin;j<end;j++)dst[map.Atlas[j]-offset]=new Color32(0,0,0,0);continue;}
@@ -3140,12 +3438,12 @@ namespace Oxide.Plugins
         // premultiplication. The same result is previewed and exported losslessly.
         private static int SampleCount(double sx,double sy)
         {return Math.Max(1,Math.Min(4,(int)Math.Ceiling(1.0/Math.Max(.0001,Math.Min(sx,sy)))));}
-        private static void SampleTransform(Color32[] src,int sw,int sh,double rx,double ry,double co,double si,double sx,double sy,float opacity,bool flipX,bool flipY,double clip,int samples,ref float a,ref float r,ref float g,ref float b)
+        private static void SampleTransform(Color32[] src,int sw,int sh,double rx,double ry,double co,double si,double sx,double sy,float opacity,bool flipX,bool flipY,double clip,int samples,ref float a,ref float r,ref float g,ref float b,double footprint=1.0)
         {
             float weight=opacity/(samples*samples);
             for(int iy=0;iy<samples;iy++)for(int ix=0;ix<samples;ix++)
             {
-                double dx=(ix+.5)/samples-.5,dy=(iy+.5)/samples-.5;
+                double dx=((ix+.5)/samples-.5)*footprint,dy=((iy+.5)/samples-.5)*footprint;
                 double x=rx+co*dx+si*dy,y=ry-si*dx+co*dy;
                 if(Math.Abs(x)>clip||Math.Abs(y)>clip)continue;
                 double u=(flipX?-x:x)/sx+sw*.5,v=(flipY?-y:y)/sy+sh*.5;
@@ -3169,6 +3467,10 @@ namespace Oxide.Plugins
             if(e.InitialMapWait){DrawLoadingEditor(p,e);return;}
             if(e.PendingViewKey!=null){UpdateEditorStatus(p,e);return;}
             var target=EditTarget(e);
+            if(e.Applied!=null&&!AppliedMatches(e,target))
+            {
+                e.Applied=null;if(e.Reediting){ResetDesign(e);e.Message="Tattoo changed externally. Applied-batch editing was discarded.";}
+            }
             if((e.HasStage&&(target.tattooHeadCrc!=e.BaseHead||target.tattooBodyCrc!=e.BaseBody))||
                (e.PreviewSnapshot&&(target.tattooHeadCrc!=e.PreviewHead||target.tattooBodyCrc!=e.PreviewBody)))
             {Invalidate(e);ReleasePreview(e);e.Message="Tattoo changed externally. Preview again or discard the layer design.";}
@@ -3203,24 +3505,25 @@ namespace Oxide.Plugins
                 Btn(c,e,"CROP","mode crop",.207f,.642f,.083f,.04f,e.Mode=="crop");
             });
             UpdateControlGroup(p,e,batch,"scale",UiKey(e.Scale),c=>{
-                NumericControl(c,e,"Scale (%)",e.Scale,"scale",.025f,.58f,10);
+                NumericControl(c,e,"Scale (%)",e.Scale,"scale",.025f,.58f,1,500);
             });
             UpdateControlGroup(p,e,batch,"rotation",UiKey(e.Rotation),c=>{
-                NumericControl(c,e,"Rotation (deg)",e.Rotation,"rotation",.025f,.510f,15);
+                NumericControl(c,e,"Rotation (deg)",e.Rotation,"rotation",.025f,.510f,0,359);
             });
             UpdateControlGroup(p,e,batch,"opacity",UiKey(e.Opacity),c=>{
-                NumericControl(c,e,"Opacity (%)",e.Opacity,"opacity",.025f,.440f,10);
+                NumericControl(c,e,"Opacity (%)",e.Opacity,"opacity",.025f,.440f,0,100);
             });
-            UpdateControlGroup(p,e,batch,"x",UiKey(e.X),c=>{
-                NumericControl(c,e,"Position X",e.X,"x",.025f,.370f,10);
+            UpdateControlGroup(p,e,batch,"x",UiKey(e.X,e.Visual!=null,e.VX,e.VY,e.Area.Width,e.Area.Height),c=>{
+                NumericControl(c,e,"Position X",e.X,"x",.025f,.370f,e.Visual!=null&&e.VX>=0?-e.VX:-e.Area.Width,e.Visual!=null&&e.VX>=0?VW-1-e.VX:e.Area.Width);
             });
-            UpdateControlGroup(p,e,batch,"y",UiKey(e.Y),c=>{
-                NumericControl(c,e,"Position Y",e.Y,"y",.025f,.300f,10);
+            UpdateControlGroup(p,e,batch,"y",UiKey(e.Y,e.Visual!=null,e.VX,e.VY,e.Area.Width,e.Area.Height),c=>{
+                NumericControl(c,e,"Position Y",e.Y,"y",.025f,.300f,e.Visual!=null&&e.VY>=0?-e.VY:-e.Area.Height,e.Visual!=null&&e.VY>=0?VH-1-e.VY:e.Area.Height);
             });
             UpdateControlGroup(p,e,batch,"flip",UiKey(e.FlipX,e.FlipY),c=>{
                 Btn(c,e,"FLIP H","flip x",.025f,.205f,.083f,.04f,e.FlipX);
                 Btn(c,e,"FLIP V","flip y",.115f,.205f,.085f,.04f,e.FlipY);
                 Btn(c,e,"RESET","reset",.207f,.205f,.083f,.04f);
+                Btn(c,e,"DUPLICATE LAYER","layerduplicate",.025f,.153f,.265f,.04f);
             });
             var names=new List<string>();
             if(e.Visual==null)
@@ -3228,19 +3531,29 @@ namespace Oxide.Plugins
                 if(settings.Regions!=null)foreach(var pair in settings.Regions)if(SafeName(pair.Key)&&ValidRegion(pair.Value)&&pair.Value.Side==e.Side)names.Add(pair.Key);
                 names.Sort(StringComparer.Ordinal);e.Page=Math.Max(0,Math.Min(e.Page,(Math.Max(1,names.Count)-1)/3));
             }
-            UpdateControlGroup(p,e,batch,"view",UiKey(e.Visual!=null,e.Gender,e.Side,e.Visual==null?e.Name:"",e.Zoom,e.Page,UiKey(names.ToArray())),c=>{
-                Label(c,e.Visual!=null?"02   BODY PLACEMENT":"02   UV PLACEMENT",.32f,.835f,.36f,.04f,15,TextAnchor.MiddleCenter);
+            UpdateControlGroup(p,e,batch,"view",UiKey(e.Visual!=null,e.Gender,e.Side,e.Visual==null?e.Name:"",e.Zoom,e.ZoomY,e.CensorInverted,e.Page,UiKey(names.ToArray())),c=>{
+                e.SliderNames.Remove("orbit");e.SliderNames.Remove("zoom");e.SliderNames.Remove("pan");e.SliderNames.Remove("pitch");
+                Label(c,e.Visual!=null?(IsOrbitView(e.Side)?"02   360 / BODY PLACEMENT":"02   BODY PLACEMENT"):"02   UV PLACEMENT",.32f,.835f,.36f,.04f,15,TextAnchor.MiddleCenter);
                 if(e.Visual!=null)
                 {
                     Btn(c,e,"MALE","gender male",.32f,.79f,.085f,.04f,e.Gender=="male");
                     Btn(c,e,"FEMALE","gender female",.41f,.79f,.085f,.04f,e.Gender=="female");
-                    Btn(c,e,"FRONT","view front",.32f,.745f,.083f,.04f,e.Side=="front");
-                    Btn(c,e,"BACK","view back",.41f,.745f,.083f,.04f,e.Side=="back");
-                    Btn(c,e,"SIDE A","view side-a",.50f,.745f,.083f,.04f,e.Side=="side-a");
-                    Btn(c,e,"SIDE B","view side-b",.59f,.745f,.083f,.04f,e.Side=="side-b");
-                    int[] zooms={100,150,200,400};
-                    for(int i=0;i<zooms.Length;i++)Btn(c,e,zooms[i]+"%","zoom "+zooms[i],.32f+i*.09f,.125f,.083f,.037f,e.Zoom==zooms[i]);
-                    Btn(c,e,"UV MODE","uv",.50f,.79f,.173f,.04f);
+                    EditorOrbitSlider(c,e);
+                    Btn(c,e,"UV MODE","uv",.50f,.79f,IsBareOrbit(e.Side) ? .173f : .083f,.04f);
+                    if(!IsBareOrbit(e.Side))Btn(c,e,"360 VIEW","view "+OrbitKey(ViewAngle(e.Side),ViewPitch(e.Side)),.59f,.79f,.083f,.04f);
+                    Btn(c,e,"RESET VIEW","camerareset",.32f,.743f,.15f,.035f);
+                    if(settings.EnablePreviewCensorship)Btn(c,e,ShowCensor(e.CensorInverted)?"CENSOR ON":"CENSOR OFF","censor",.515f,.743f,.16f,.035f,ShowCensor(e.CensorInverted));
+                    Label(c,"ZOOM",.315f,.697f,.05f,.026f,10,TextAnchor.MiddleCenter);
+                    Label(c,e.Zoom+"%",.315f,.255f,.05f,.025f,10,TextAnchor.MiddleCenter);
+                    VerticalSliderTrack(c,"TSA.Controls.Content",EditorSliderName(e,"zoom"),.33f,.29f,.018f,.40f,Math.Max(0,Array.IndexOf(SliderZooms,e.Zoom))/3f);
+                    Label(c,"PAN",.608f,.697f,.04f,.026f,10,TextAnchor.MiddleCenter);
+                    VerticalSliderTrack(c,"TSA.Controls.Content",EditorSliderName(e,"pan"),.62f,.29f,.017f,.40f,PanFraction(CropTop(e),CropHeight(e)));
+                    if(IsOrbitView(e.Side))
+                    {
+                        Label(c,"PITCH",.649f,.697f,.04f,.026f,10,TextAnchor.MiddleCenter);
+                        Label(c,ViewPitch(e.Side)+"°",.649f,.255f,.04f,.025f,10,TextAnchor.MiddleCenter);
+                        VerticalSliderTrack(c,"TSA.Controls.Content",EditorSliderName(e,"pitch"),.66f,.29f,.017f,.40f,(ViewPitch(e.Side)+90)/180f);
+                    }
                 }
                 else
                 {
@@ -3261,9 +3574,9 @@ namespace Oxide.Plugins
             });
             var layerKeys=new List<string>();foreach(var entry in e.Layers){layerKeys.Add(entry.Name);layerKeys.Add(entry.View);}
             bool showNative=settings.EnableNative3D&&(e.Remote?CanModerate(p):NativePermission(p));
-            UpdateControlGroup(p,e,batch,"layers",UiKey(e.Source!=null,ActivePlaced(e),e.Remote,e.ConfirmDeleteDraft,showNative,UiKey(layerKeys.ToArray())),c=>{
+            UpdateControlGroup(p,e,batch,"layers",UiKey(e.Source!=null,ActivePlaced(e),e.Remote,e.ConfirmDeleteDraft,showNative,e.Reediting,e.Applied!=null,settings.EnableAppliedLayerEditing,UiKey(layerKeys.ToArray())),c=>{
                 Label(c,"03   DESIGN LAYERS",.705f,.835f,.27f,.04f,15);
-                Label(c,"Existing tattoos are the protected base",.705f,.785f,.27f,.035f,12);
+                Label(c,e.Reediting?"Editing last applied batch":"Existing tattoos are the protected base",.705f,.785f,.27f,.035f,12);
                 Btn(c,e,"KEEP LAYER","layerkeep",.705f,.73f,.16f,.043f,ActivePlaced(e));
                 Btn(c,e,"DISCARD ACTIVE","discardactive",.87f,.73f,.105f,.043f);
                 Label(c,e.Source==null?"No active image":ActivePlaced(e)?"Active placement (editable)":"Active image (not placed)",.705f,.68f,.27f,.035f,12);
@@ -3273,7 +3586,10 @@ namespace Oxide.Plugins
                     Btn(c,e,(i+1)+". "+layer.Name+" / "+layer.View,"layeredit "+i,.705f,y,.216f,.045f);
                     Btn(c,e,"X","layerdel "+i,.926f,y,.049f,.045f);
                 }
-                Label(c,"Layers are editable until Apply.\nHead and body are applied separately.",.705f,.265f,.27f,.07f,12);
+                Label(c,e.Reediting?"Apply replaces the previous batch.":"Head and body are applied separately.",.705f,.307f,.27f,.032f,12);
+                if(!e.Remote&&settings.EnableAppliedLayerEditing&&e.Applied!=null&&!e.Reediting)
+                    Btn(c,e,"EDIT LAST APPLIED","reedit",.705f,.263f,.27f,.038f);
+                else Label(c,e.Reediting?"Remove layers or select one to edit.":"Click a tattoo or select a layer.",.705f,.263f,.27f,.038f,12);
                 if(!e.Remote)
                 {
                     Btn(c,e,"SAVE DRAFT","draft save",.705f,.205f,.102f,.043f);
@@ -3348,7 +3664,7 @@ namespace Oxide.Plugins
         }
         private void AddUrlField(CuiElementContainer c,Editor e)
         {
-            c.Add(new CuiPanel{Image={Color=UiInput},RectTransform={AnchorMin="0.025 0.785",AnchorMax="0.29 0.828"}},EditorRoot,"TSA.URL");
+            ThemeInput(c,EditorRoot,"TSA.URL",.025f,.785f,.265f,.043f);
             c.Add(new CuiElement {Parent="TSA.URL",Name="TSA.Input",Components={new CuiInputFieldComponent{Text=e.Url,Command=Cmd(e,"url"),CharsLimit=2048,FontSize=13,Align=TextAnchor.MiddleLeft,Color=UiText,NeedsKeyboard=true},new CuiRectTransformComponent{AnchorMin="0.02 0",AnchorMax="0.98 1"}}});
         }
         private void RefreshUrlField(BasePlayer p,Editor e)
@@ -3357,7 +3673,7 @@ namespace Oxide.Plugins
         }
         private void BuildEditorShell(BasePlayer p,Editor e)
         {
-            CancelPickerUi(e);e.UiControlKeys.Clear();e.UiStatus=null;
+            CancelPickerUi(e);e.UiControlKeys.Clear();e.SliderNames.Clear();e.UiStatus=null;
             CuiHelper.DestroyUi(p,EditorRoot);var c=new CuiElementContainer();
             c.Add(new CuiPanel { Image={Color=UiBackground},RectTransform={AnchorMin="0.035 0.035",AnchorMax="0.965 0.965"},CursorEnabled=true,KeyboardEnabled=true },"Overlay",EditorRoot);
             ThemeBackdrop(c,EditorRoot,.035f,.035f,.965f,.965f);
@@ -3368,16 +3684,101 @@ namespace Oxide.Plugins
             ThemeCard(c,EditorRoot,EditorRoot+".Theme.Body",.310f,.115f,.687f,.884f);
             ThemeCard(c,EditorRoot,EditorRoot+".Theme.Layers",.694f,.258f,.986f,.884f);
             ThemeCard(c,EditorRoot,EditorRoot+".Theme.Actions",.694f,.035f,.986f,.253f);
-            ThemePanel(c,EditorRoot,EditorRoot+".Theme.Status",.310f,.035f,.687f,.104f,UiHeader);
+            ThemeCard(c,EditorRoot,EditorRoot+".Theme.Status",.310f,.035f,.687f,.104f);
+            ThemePanel(c,EditorRoot,EditorRoot+".Theme.StatusAccent",.310f,.035f,.313f,.104f,UiAccent);
             Group(c,EditorRoot,"TSA.Controls");
             c.Add(new CuiLabel { Text={Text="Made by Snus",FontSize=12,Align=TextAnchor.MiddleRight,Color=UiMuted},RectTransform={AnchorMin="0.76 0.005",AnchorMax="0.975 0.035"} },EditorRoot,"TSA.Credit");
             AddUrlField(c,e);e.UiUrlDirty=false;
             // Visual mode renders staged UV data back onto a precomputed mesh view; UV mode shows the atlas.
             int halfWidth=e.Visual!=null?110:RegionIndex(e.Area)==0?112:152;int halfHeight=e.Visual!=null?176:RegionIndex(e.Area)==0?112:76;
+            c.Add(new CuiPanel{Image={Color=UiBorder},RectTransform={AnchorMin="0.497 0.47",AnchorMax="0.497 0.47",OffsetMin=(-halfWidth-2).ToString(CultureInfo.InvariantCulture)+" "+(-halfHeight-2).ToString(CultureInfo.InvariantCulture),OffsetMax=(halfWidth+2).ToString(CultureInfo.InvariantCulture)+" "+(halfHeight+2).ToString(CultureInfo.InvariantCulture)}},EditorRoot,"TSA.Preview.Frame");
             c.Add(new CuiPanel{Image={Color=UiCard},RectTransform={AnchorMin="0.497 0.47",AnchorMax="0.497 0.47",OffsetMin=(-halfWidth).ToString(CultureInfo.InvariantCulture)+" "+(-halfHeight).ToString(CultureInfo.InvariantCulture),OffsetMax=halfWidth.ToString(CultureInfo.InvariantCulture)+" "+halfHeight.ToString(CultureInfo.InvariantCulture)}},EditorRoot,"TSA.Preview");
             Group(c,"TSA.Preview","TSA.ImageLayer");Group(c,"TSA.Preview","TSA.OutlineLayer");Group(c,"TSA.Preview","TSA.Picker");
             SendUi(p,c);e.UiOpen=true;e.UiMap=e.Visual;e.UiRegion=RegionIndex(e.Area);e.UiCrc=uint.MaxValue;e.UiOutline=null;e.DragName=null;e.UiZoom=e.Zoom;e.UiZoomX=e.ZoomX;e.UiZoomY=e.ZoomY;
             QueuePickerUi(e);
+        }
+        private static void PreviewMaskRect(CuiElementContainer c,string parent,int x0,int y0,int x1,int y1,int left,int top,int width,int height)
+        {
+            float l=Math.Max(0f,(x0-left)/(float)width),r=Math.Min(1f,(x1-left)/(float)width);
+            float b=Math.Max(0f,1f-(y1-top)/(float)height),t=Math.Min(1f,1f-(y0-top)/(float)height);
+            if(r<=l||t<=b)return;
+            c.Add(new CuiPanel{Image={Color="0.43 0.43 0.43 1"},RectTransform={AnchorMin=A(l,b),AnchorMax=A(r,t)}},parent);
+        }
+        // Project a conservative anatomical privacy region using the same orthographic
+        // camera as the new orbit bake. This is a display-only overlay.
+        private static void OrbitPrivacyBox(CuiElementContainer c,string parent,int angle,int pitch,double xmin,double xmax,double ymin,double ymax,double zmin,double zmax,int left,int top,int width,int height)
+        {
+            double a=angle*Math.PI/180,b=pitch*Math.PI/180,ca=Math.Cos(a),sa=Math.Sin(a),cb=Math.Cos(b),sb=Math.Sin(b);
+            double mid=1.82-VH/(2*267.0),minX=double.MaxValue,minY=double.MaxValue,maxX=double.MinValue,maxY=double.MinValue;
+            for(int i=0;i<8;i++)
+            {
+                double x=(i&1)==0?xmin:xmax,y=((i&2)==0?ymin:ymax)-mid,z=((i&4)==0?zmin:zmax)-.06;
+                double sx=VW/2.0+(x*ca-z*sa)*267.0,sy=VH/2.0-(-x*sa*sb+y*cb-z*ca*sb)*267.0;
+                minX=Math.Min(minX,sx);maxX=Math.Max(maxX,sx);minY=Math.Min(minY,sy);maxY=Math.Max(maxY,sy);
+            }
+            PreviewMaskRect(c,parent,(int)Math.Floor(minX)-3,(int)Math.Floor(minY)-3,(int)Math.Ceiling(maxX)+3,(int)Math.Ceiling(maxY)+3,left,top,width,height);
+        }
+        private static void AddMannequinCensor(CuiElementContainer c,string parent,string gender,string view,int left,int top,int width,int height)
+        {
+            // Coordinates are calibrated to the bundled 320x512 mannequin images.
+            // Pure UI overlays: never enter the tattoo texture, lighting or projection data.
+            int angle=ViewAngle(view);bool orbit=IsOrbitView(view);bool female=gender=="female";
+            int pitch=ViewPitch(view);
+            if(IsBareOrbit(view))
+            {
+                // Independently projected privacy regions, not a full-width chest strip.
+                // Retain extra coverage at steep viewing angles where depth matters.
+                bool frontOrSide=angle<=90||angle>=270;
+                bool elevated=pitch!=0;
+                if(frontOrSide||elevated)
+                {
+                    if(elevated)
+                    {
+                        if(female) OrbitPrivacyBox(c,parent,angle,pitch,-.075,.075,.765,.93,-.022,.135,left,top,width,height);
+                        else OrbitPrivacyBox(c,parent,angle,pitch,-.068,.068,.765,.92,-.02,.13,left,top,width,height);
+                    }
+                    else
+                    {
+                        if(female) OrbitPrivacyBox(c,parent,angle,pitch,-.060,.060,.78,.91,-.022,.135,left,top,width,height);
+                        else OrbitPrivacyBox(c,parent,angle,pitch,-.055,.055,.78,.90,-.02,.13,left,top,width,height);
+                    }
+                }
+                if(female&&(frontOrSide||elevated))
+                {
+                    // Separate coverage for each side; do not obscure the central chest.
+                    // Keep the original depth extent and conservative pitch padding.
+                    double low=elevated?1.215:1.230,high=elevated?1.355:1.345;
+                    OrbitPrivacyBox(c,parent,angle,pitch,-.112,-.028,low,high,.03,.16,left,top,width,height);
+                    OrbitPrivacyBox(c,parent,angle,pitch,.028,.112,low,high,.03,.16,left,top,width,height);
+                }
+                return;
+            }
+            if(pitch!=0)
+            {
+                if(angle>90&&angle<270&&Math.Abs(pitch)!=90)return;
+                double a=angle*Math.PI/180,b=pitch*Math.PI/180;
+                double gy=1.82-(female?275:265)/267.0,mid=1.82-VH/(2*267.0);
+                double cx=VW/2.0-.075*Math.Sin(a)*267;
+                double cy=VH/2.0-((gy-mid)*Math.Cos(b)-.075*Math.Cos(a)*Math.Sin(b))*267;
+                int hw=(int)Math.Ceiling(267*(.075*Math.Abs(Math.Cos(a))+.025*Math.Abs(Math.Sin(a))));
+                int hh=(int)Math.Ceiling(267*(.075*Math.Abs(Math.Sin(a)*Math.Sin(b))+.055*Math.Abs(Math.Cos(b))+.025*Math.Abs(Math.Cos(a)*Math.Sin(b))));
+                PreviewMaskRect(c,parent,(int)Math.Floor(cx-hw),(int)Math.Floor(cy-hh),(int)Math.Ceiling(cx+hw),(int)Math.Ceiling(cy+hh),left,top,width,height);return;
+            }
+            if(angle==0||angle==30||angle==60||angle==90||angle==270||angle==300||angle==330)
+            {
+                int cx=160,cy=orbit?(female?275:265):(female?280:256);
+                if(orbit){switch(angle){case 30:cx=151;cy=266;break;case 60:cx=149;cy=266;break;case 90:cx=165;cy=260;break;case 270:cx=163;cy=260;break;case 300:cx=169;cy=263;break;case 330:cx=166;cy=266;break;}if(female)cy+=9;}
+                else {if(angle==90)cx=175;else if(angle==270)cx=145;}
+                int half=angle==90||angle==270?13:23;
+                PreviewMaskRect(c,parent,cx-half,cy-17,cx+half,cy+17,left,top,width,height);
+            }
+            if(female&&!orbit&&(angle==0||angle==90||angle==270))
+            {
+                // Legacy female mannequin has no top; cover only the breast area.
+                int cx=angle==90?182:angle==270?137:160;
+                int half=angle==0?39:18;
+                PreviewMaskRect(c,parent,cx-half,131,cx+half,159,left,top,width,height);
+            }
         }
         private void UpdatePreviewUi(BasePlayer p,Editor e)
         {
@@ -3386,13 +3787,14 @@ namespace Oxide.Plugins
                 CuiHelper.DestroyUi(p,"TSA.Image.Content");var c=new CuiElementContainer();Group(c,"TSA.ImageLayer","TSA.Image.Content");
                 if(e.PreviewCrc!=0)c.Add(new CuiElement{Parent="TSA.Image.Content",Name="TSA.Preview.Image",Components={new CuiRawImageComponent{Png=e.PreviewCrc.ToString(CultureInfo.InvariantCulture),Color="1 1 1 1"},new CuiRectTransformComponent{AnchorMin="0 0",AnchorMax="1 1"}}});
                 else c.Add(new CuiLabel{Text={Text=e.BasePreview!=null||e.BasePreviewWanted?"Loading body preview...":"Preview not rendered",FontSize=13,Align=TextAnchor.MiddleCenter,Color=UiMuted},RectTransform={AnchorMin="0 0",AnchorMax="1 1"}},"TSA.Image.Content");
+                if(e.PreviewCrc!=0&&e.Visual!=null&&ShowCensor(e.CensorInverted))AddMannequinCensor(c,"TSA.Image.Content",e.Gender,e.Side,CropLeft(e),CropTop(e),CropWidth(e),CropHeight(e));
                 SendUi(p,c);e.UiCrc=e.PreviewCrc;
             }
-            string outline=e.Visual!=null?e.VX+":"+e.VY+":"+e.X+":"+e.Y+":"+e.Scale+":"+e.Rotation:e.Area.X+":"+e.Area.Y+":"+e.Area.Width+":"+e.Area.Height;
+            string outline=e.Visual!=null?e.VX+":"+e.VY+":"+e.X+":"+e.Y+":"+e.Scale+":"+e.Rotation+":"+e.SW+":"+e.SH+":"+e.Mode:e.Area.X+":"+e.Area.Y+":"+e.Area.Width+":"+e.Area.Height;
             if(outline==e.UiOutline)return;
             CuiHelper.DestroyUi(p,"TSA.Outline.Content");var o=new CuiElementContainer();Group(o,"TSA.OutlineLayer","TSA.Outline.Content");
             int aw=WidthFor(RegionIndex(e.Area)),ah=HeightFor(RegionIndex(e.Area));
-            if(e.Visual!=null&&e.VX>=0){float cw=CropWidth(e),ch=CropHeight(e),cx=(e.VX+e.X-CropLeft(e))/cw,cy=1f-(e.VY+e.Y-CropTop(e))/ch;double a=e.Rotation*Math.PI/180;float half=(float)(36*e.Scale/100.0*(Math.Abs(Math.Cos(a))+Math.Abs(Math.Sin(a))));float l=Math.Max(0,cx-half/cw),b=Math.Max(0,cy-half/ch),r=Math.Min(1,cx+half/cw),t=Math.Min(1,cy+half/ch);if(r>l&&t>b)Outline(o,l,b,r,t);}
+            if(e.Visual!=null&&e.VX>=0){float cw=CropWidth(e),ch=CropHeight(e),cx=(e.VX+e.X-CropLeft(e))/cw,cy=1f-(e.VY+e.Y-CropTop(e))/ch;double a=e.Rotation*Math.PI/180;double hw=36*e.Scale/100.0,hh=hw;if(e.Source!=null&&e.SW>0&&e.SH>0&&e.Mode=="fit"){if(e.SW>e.SH)hh*=e.SH/(double)e.SW;else hw*=e.SW/(double)e.SH;}float halfX=(float)(hw*Math.Abs(Math.Cos(a))+hh*Math.Abs(Math.Sin(a))),halfY=(float)(hw*Math.Abs(Math.Sin(a))+hh*Math.Abs(Math.Cos(a)));float l=Math.Max(0,cx-halfX/cw),b=Math.Max(0,cy-halfY/ch),r=Math.Min(1,cx+halfX/cw),t=Math.Min(1,cy+halfY/ch);if(r>l&&t>b)Outline(o,l,b,r,t);}
             else if(e.Visual==null&&(e.Area.Width<aw||e.Area.Height<ah))Outline(o,(float)e.Area.X/aw,1f-(float)(e.Area.Y+e.Area.Height)/ah,(float)(e.Area.X+e.Area.Width)/aw,1f-(float)e.Area.Y/ah);
             SendUi(p,o);e.UiOutline=outline;
             UpdateDragMarker(p,e);
@@ -3406,12 +3808,13 @@ namespace Oxide.Plugins
             var c=new CuiElementContainer();
             c.Add(new CuiElement{Parent="TSA.Preview",Name=e.DragName,Components={
                 new CuiImageComponent{Color=UiMarker},
-                new CuiRectTransformComponent{AnchorMin=A(cx,cy),AnchorMax=A(cx,cy),OffsetMin="-5 -5",OffsetMax="5 5"},
+                new CuiRectTransformComponent{AnchorMin=A(cx,cy),AnchorMax=A(cx,cy),OffsetMin="-9 -9",OffsetMax="9 9"},
                 new CuiDraggableComponent{LimitToParent=true,ParentLimitIndex=1,DropAnywhere=true,AllowSwapping=false,DragAlpha=0.75f,PositionRPC=CommunityEntity.DraggablePositionSendType.NormalizedParent}
             }});SendUi(p,c);
         }
         private void OnCuiDraggableDrag(BasePlayer p,string name,Vector3 position,CommunityEntity.DraggablePositionSendType type)
         {
+            if(HandleSliderDrag(p,name,position,type))return;
             Editor e;
             if(!settings.EnableDragPlacement||p==null||!editors.TryGetValue(p.userID,out e)||!EditorAllowed(p,e)||e.DragName==null||name!=e.DragName||e.Visual==null)return;
             if(e.Busy||jobs.ContainsKey(p.userID)||!EditorReady(p,e)){e.UiOutline=null;return;}
@@ -3428,15 +3831,138 @@ namespace Oxide.Plugins
             foreach(var edge in new[]{new[]{l,b,r,Math.Min(t,b+.006f)},new[]{l,Math.Max(b,t-.006f),r,t},new[]{l,b,Math.Min(r,l+.004f),t},new[]{Math.Max(l,r-.004f),b,r,t}})
                 c.Add(new CuiPanel{Image={Color=color},RectTransform={AnchorMin=A(edge[0],edge[1]),AnchorMax=A(edge[2],edge[3])}},"TSA.Outline.Content");
         }
-        private void NumericControl(CuiElementContainer c,Editor e,string label,int value,string key,float x,float y,int coarse)
+        // Native Rust CUI draggable handle. The handle is confined to a narrow
+        // track, and the client reports its normalized centre on mouse release.
+        // No preview work or network messages are generated for intermediate motion.
+        private const float SliderHalfThumb=.035f;
+        private static string EditorSliderName(Editor e,string key)
         {
-            Label(c,label,x,y,.265f,.025f,12);
-            Btn(c,e,"-"+coarse,"step "+key+" -"+coarse,x,y-.035f,.046f,.033f);
-            Btn(c,e,"-1","step "+key+" -1",x+.05f,y-.035f,.039f,.033f);
-            c.Add(new CuiPanel{Image={Color=UiInput},RectTransform={AnchorMin=A(x+.093f,y-.035f),AnchorMax=A(x+.171f,y-.002f)}},"TSA.Controls.Content","TSA.Value."+key);
+            string name="TSA.Slider.Editor."+e.Token+"."+key+"."+Guid.NewGuid().ToString("N");
+            e.SliderNames[key]=name;
+            return name;
+        }
+        private void SliderTrack(CuiElementContainer c,string parent,string name,float x,float y,float w,float h,float fraction)
+        {
+            fraction=Math.Max(0f,Math.Min(1f,fraction));
+            float inset=SliderHalfThumb, thumb=inset+(1f-2f*inset)*fraction;
+            string track=name+".Track";
+            c.Add(new CuiElement{Parent=parent,Name=track,Components={new CuiRectTransformComponent{AnchorMin=A(x,y),AnchorMax=A(x+w,y+h)}}});
+            c.Add(new CuiPanel{Image={Color=UiRail},RectTransform={AnchorMin=A(inset,.40f),AnchorMax=A(1f-inset,.60f)}},track);
+            if(fraction>0)c.Add(new CuiPanel{Image={Color=UiAccent},RectTransform={AnchorMin=A(inset,.40f),AnchorMax=A(thumb,.60f)}},track);
+            // Full track height prevents vertical movement; relative width keeps endpoints
+            // consistent across resolutions. DropAnywhere=false restores the old visual
+            // position if the server rejects the event; accepted values rebuild the group.
+            c.Add(new CuiElement{Parent=track,Name=name,Components={
+                new CuiImageComponent{Color=UiThumb},
+                new CuiRectTransformComponent{AnchorMin=A(thumb-inset,0f),AnchorMax=A(thumb+inset,1f)},
+                new CuiDraggableComponent{LimitToParent=true,ParentLimitIndex=1,DropAnywhere=false,AllowSwapping=false,DragAlpha=0.9f,PositionRPC=CommunityEntity.DraggablePositionSendType.NormalizedParent}
+            }});
+        }
+        private void VerticalSliderTrack(CuiElementContainer c,string parent,string name,float x,float y,float w,float h,float fraction)
+        {
+            fraction=Math.Max(0f,Math.Min(1f,fraction));float inset=SliderHalfThumb,thumb=inset+(1f-2f*inset)*fraction;
+            string track=name+".Track";
+            c.Add(new CuiElement{Parent=parent,Name=track,Components={new CuiRectTransformComponent{AnchorMin=A(x,y),AnchorMax=A(x+w,y+h)}}});
+            c.Add(new CuiPanel{Image={Color=UiRail},RectTransform={AnchorMin=A(.32f,inset),AnchorMax=A(.68f,1f-inset)}},track);
+            if(fraction>0)c.Add(new CuiPanel{Image={Color=UiAccent},RectTransform={AnchorMin=A(.32f,inset),AnchorMax=A(.68f,thumb)}},track);
+            c.Add(new CuiElement{Parent=track,Name=name,Components={new CuiImageComponent{Color=UiThumb},new CuiRectTransformComponent{AnchorMin=A(0,thumb-inset),AnchorMax=A(1,thumb+inset)},new CuiDraggableComponent{LimitToParent=true,ParentLimitIndex=1,DropAnywhere=false,AllowSwapping=false,DragAlpha=.9f,PositionRPC=CommunityEntity.DraggablePositionSendType.NormalizedParent}}});
+        }
+        private static float SliderFraction(float x)
+        {return Math.Max(0f,Math.Min(1f,(x-SliderHalfThumb)/(1f-2f*SliderHalfThumb)));}
+        private static int SliderNumber(float fraction,int min,int max)
+        {return min+(int)Math.Round((max-min)*(double)fraction,MidpointRounding.AwayFromZero);}
+        private static int SliderChoice(float fraction,int[] values)
+        {return values[SliderNumber(fraction,0,values.Length-1)];}
+        private bool HandleSliderDrag(BasePlayer p,string name,Vector3 position,CommunityEntity.DraggablePositionSendType type)
+        {
+            if(string.IsNullOrEmpty(name)||!name.StartsWith("TSA.Slider.",StringComparison.Ordinal))return false;
+            if(stopping||p==null||!p.IsConnected||type!=CommunityEntity.DraggablePositionSendType.NormalizedParent||
+                float.IsNaN(position.x)||float.IsInfinity(position.x)||position.x<0f||position.x>1f||
+                float.IsNaN(position.y)||float.IsInfinity(position.y)||position.y<0f||position.y>1f)return true;
+            float fraction=SliderFraction(position.x);
+            Editor e;
+            if(name.StartsWith("TSA.Slider.Editor.",StringComparison.Ordinal))
+            {
+                if(!editors.TryGetValue(p.userID,out e)||!e.UiOpen||!EditorAllowed(p,e)||e.Busy||jobs.ContainsKey(p.userID)||!EditorReady(p,e))return true;
+                string key=null;
+                foreach(var pair in e.SliderNames)if(pair.Value==name){key=pair.Key;break;}
+                if(key==null)return true;
+                // Only accept the current rendered view, including its range and session.
+                if((key=="orbit"||key=="zoom"||key=="pitch"||key=="pan")&&(e.Visual==null||e.PendingViewKey!=null))return true;
+                e.Last=Time.realtimeSinceStartup;e.ConfirmClose=false;e.ConfirmDeleteDraft=false;
+                if(key=="orbit")
+                {
+                    bool orbit=IsOrbitView(e.Side);
+                    if(orbit&&(!settings.EnableExperimentalOrbit||Math.Abs(ViewPitch(e.Side))==90))return true;
+                    string view=OrbitKey(SliderChoice(fraction,orbit?OrbitAngles:LegacyAngles),ViewPitch(e.Side));
+                    if(view!=e.Side)QueueVisualChange(p,e,e.Gender,view,false);
+                    return true;
+                }
+                if(key=="pitch")
+                {
+                    if(!settings.EnableExperimentalOrbit||!IsOrbitView(e.Side))return true;
+                    string view=OrbitKey(ViewAngle(e.Side),SliderChoice(SliderFraction(position.y),PitchAngles));
+                    if(view!=e.Side)QueueVisualChange(p,e,e.Gender,view,false);return true;
+                }
+                if(key=="pan")
+                {
+                    if(e.Zoom>100&&!e.StageIsClear){SetCameraPan(e,SliderNumber(1f-SliderFraction(position.y),0,100));DrawEditor(p,e);ScheduleVisualPreview(p,e);}return true;
+                }
+                if(key=="zoom")
+                {
+                    int zoom=SliderChoice(SliderFraction(position.y),SliderZooms);
+                    if(zoom!=e.Zoom){SetZoom(e,zoom);DrawEditor(p,e);if(!e.StageIsClear)ScheduleVisualPreview(p,e);}
+                    return true;
+                }
+                int min,max,old;
+                switch(key)
+                {
+                    case "scale":min=1;max=500;old=e.Scale;break;
+                    case "rotation":min=0;max=359;old=e.Rotation;break;
+                    case "opacity":min=0;max=100;old=e.Opacity;break;
+                    case "x":if(e.Visual!=null&&e.VX<0)return true;min=e.Visual!=null?-e.VX:-e.Area.Width;max=e.Visual!=null?VW-1-e.VX:e.Area.Width;old=e.X;break;
+                    case "y":if(e.Visual!=null&&e.VY<0)return true;min=e.Visual!=null?-e.VY:-e.Area.Height;max=e.Visual!=null?VH-1-e.VY:e.Area.Height;old=e.Y;break;
+                    default:return true;
+                }
+                int value=SliderNumber(fraction,min,max);
+                if(value!=old&&TransformValue(e,key,value,false))
+                {
+                    Invalidate(e);e.Message="Placement changed. Accurate preview updating.";DrawEditor(p,e);ScheduleVisualPreview(p,e);
+                }
+                return true;
+            }
+            LibraryUi ui;
+            if(!libraryUis.TryGetValue(p.userID,out ui)||ui.Preview==null||!LibraryPreviewAllowed(ui))return true;
+            string prefix="TSA.Slider.Library."+ui.Token+".";
+            if(!name.StartsWith(prefix,StringComparison.Ordinal)||Time.realtimeSinceStartup<ui.NextInput||ui.Preview.Failed||ui.Preview.Stale)return true;
+            var v=ui.Preview;string control=name.Substring(prefix.Length);bool orbitView=IsOrbitView(v.Side);
+            if(orbitView&&!settings.EnableExperimentalOrbit)return true;
+            ui.Last=Time.realtimeSinceStartup;ui.NextInput=ui.Last+.25f;
+            if(control=="yaw"&&Math.Abs(ViewPitch(v.Side))!=90)LibraryPreviewInput(ui,"previewside",orbitView?OrbitKey(SliderChoice(fraction,OrbitAngles),ViewPitch(v.Side)):AngleView(false,SliderChoice(fraction,LegacyAngles)));
+            else if(control=="pitch"&&orbitView)LibraryPreviewInput(ui,"previewside",OrbitKey(ViewAngle(v.Side),SliderChoice(SliderFraction(position.y),PitchAngles)));
+            else if(control=="zoom")LibraryPreviewInput(ui,"previewzoom",SliderChoice(SliderFraction(position.y),SliderZooms).ToString(CultureInfo.InvariantCulture));
+            else if(control=="pan")LibraryPreviewInput(ui,"previewpan",SliderNumber(1f-SliderFraction(position.y),0,100).ToString(CultureInfo.InvariantCulture));
+            return true;
+        }
+        private void NumericControl(CuiElementContainer c,Editor e,string label,int value,string key,float x,float y,int min,int max)
+        {
+            Label(c,label,x,y,.19f,.025f,12);
+            ThemeInput(c,"TSA.Controls.Content","TSA.Value."+key,x+.193f,y-.001f,.072f,.028f);
             c.Add(new CuiElement{Parent="TSA.Value."+key,Components={new CuiInputFieldComponent{Text=value.ToString(CultureInfo.InvariantCulture),Command=Cmd(e,"value "+key),CharsLimit=7,FontSize=13,Align=TextAnchor.MiddleCenter,Color=UiText,NeedsKeyboard=true},new CuiRectTransformComponent{AnchorMin="0 0",AnchorMax="1 1"}}});
-            Btn(c,e,"+1","step "+key+" 1",x+.175f,y-.035f,.039f,.033f);
-            Btn(c,e,"+"+coarse,"step "+key+" "+coarse,x+.218f,y-.035f,.047f,.033f);
+            SliderTrack(c,"TSA.Controls.Content",EditorSliderName(e,key),x,y-.033f,.265f,.030f,(value-min)/(float)Math.Max(1,max-min));
+        }
+        private static readonly int[] PitchAngles={-90,-45,0,45,90};
+        private static readonly int[] OrbitAngles={0,30,60,90,120,150,180,210,240,270,300,330};
+        private static readonly int[] LegacyAngles={0,90,180,270};
+        private static readonly int[] SliderZooms={100,150,200,400};
+        private static string AngleView(bool orbit,int angle)
+        {return orbit?OrbitKey(angle):LegacyView(OrbitKey(angle));}
+        private void EditorOrbitSlider(CuiElementContainer c,Editor e)
+        {
+            bool orbit=IsOrbitView(e.Side);int angle=ViewAngle(e.Side);var values=orbit?OrbitAngles:LegacyAngles;
+            if(Math.Abs(ViewPitch(e.Side))==90){Label(c,"POLE VIEW / ADJUST PITCH",.36f,.125f,.28f,.04f,12,TextAnchor.MiddleCenter);return;}
+            Label(c,(orbit?"YAW  /  ":"VIEW  /  ")+angle+"°",.36f,.149f,.28f,.021f,12,TextAnchor.MiddleCenter);
+            SliderTrack(c,"TSA.Controls.Content",EditorSliderName(e,"orbit"),.36f,.12f,.28f,.028f,angle/(float)values[values.Length-1]);
         }
         private bool TransformValue(Editor e,string key,int value,bool relative)
         {
@@ -3493,20 +4019,30 @@ namespace Oxide.Plugins
             int d;
             if(op=="draft"&&!e.Remote){StartDraftOperation(p,e,v);return;}
             if(op=="discard"){ResetDesign(e);e.Message="Uncommitted design discarded. Saved tattoos unchanged.";DrawEditor(p,e);return;}
-            if(op=="discardactive"){ResetActive(e);if(e.Layers.Count==0)e.LayerRegion=-1;Invalidate(e);ReleasePreview(e);e.Message="Active placement discarded.";DrawEditor(p,e);ScheduleVisualPreview(p,e);return;}
+            if(op=="discardactive"){ResetActive(e);if(e.Layers.Count==0&&!e.Reediting)e.LayerRegion=-1;Invalidate(e);ReleasePreview(e);e.Message="Active placement discarded.";DrawEditor(p,e);ScheduleVisualPreview(p,e);return;}
+            if(op=="reedit"){BeginAppliedEdit(p,e);return;}
+            if(op=="layerduplicate"){DuplicateActive(e);DrawEditor(p,e);ScheduleVisualPreview(p,e);return;}
             if(op=="layerkeep"){KeepActiveLayer(e);DrawEditor(p,e);ScheduleVisualPreview(p,e);return;}
             if(op=="layeredit"&&int.TryParse(v,out d)){SelectLayer(p,e,d);DrawEditor(p,e);ScheduleVisualPreview(p,e);return;}
             if(op=="layerdel"&&int.TryParse(v,out d)&&d>=0&&d<e.Layers.Count)
             {
-                e.Layers.RemoveAt(d);if(e.LayerSlot>d)e.LayerSlot--;if(e.Layers.Count==0&&!ActivePlaced(e))e.LayerRegion=-1;
+                e.Layers.RemoveAt(d);if(e.LayerSlot>d)e.LayerSlot--;if(e.Layers.Count==0&&!ActivePlaced(e)&&!e.Reediting)e.LayerRegion=-1;
                 Invalidate(e);ReleasePreview(e);e.Message="Layer removed from draft.";DrawEditor(p,e);ScheduleVisualPreview(p,e);return;
             }
+            if(op=="censor"&&settings.EnablePreviewCensorship){e.CensorInverted=!e.CensorInverted;e.UiCrc=~e.PreviewCrc;DrawEditor(p,e);return;}
+            if(op=="camerareset"&&e.Visual!=null&&e.PendingViewKey==null)
+            {
+                if(e.StageIsClear){e.Message="Apply or discard the staged clear first.";DrawEditor(p,e);return;}
+                SetZoom(e,100);string view=DefaultModelView();
+                if(view!=e.Side)QueueVisualChange(p,e,e.Gender,view,false);else{DrawEditor(p,e);ScheduleVisualPreview(p,e);}return;
+            }
             if(op=="zoom"&&int.TryParse(v,out d)&&(d==100||d==150||d==200||d==400)){SetZoom(e,d);DrawEditor(p,e);if(!e.StageIsClear)ScheduleVisualPreview(p,e);return;}
-            if(op=="visual"||op=="uv"||op=="gender"&&e.Visual!=null&&(v=="male"||v=="female")||op=="view"&&e.Visual!=null&&(v=="front"||v=="back"||v=="side-a"||v=="side-b"))
+            if(op=="view"&&!IsBareOrbit(v))return;
+            if(op=="visual"||op=="uv"||op=="gender"&&e.Visual!=null&&(v=="male"||v=="female")||op=="view"&&e.Visual!=null&&IsModelView(v))
             {
                 if((op=="view"&&v==e.Side)||(op=="gender"&&v==e.Gender))return;
                 // A cold view is loaded asynchronously; preserve active placement only after success.
-                if(op!="uv"){QueueVisualChange(p,e,op=="gender"?v:e.Gender,op=="view"?v:op=="gender"?e.Side:"front",false);return;}
+                if(op!="uv"){QueueVisualChange(p,e,op=="gender"?v:e.Gender,op=="view"?v:op=="gender"?OrbitKey(ViewAngle(e.Side),ViewPitch(e.Side)):DefaultModelView(),false);return;}
                 if(!PreservePlacementBeforeSwitch(e)){DrawEditor(p,e);return;}
                 if(op=="uv")
                 {
@@ -3519,6 +4055,8 @@ namespace Oxide.Plugins
             {
                 int pickerRevision;
                 if(!e.PickerReady||!int.TryParse(arg.GetString(3,""),out pickerRevision)||pickerRevision!=e.PickerRevision)return;
+                int hit=HitLayer(e,d%VW,d/VW);
+                if(hit>=0){SelectLayer(p,e,hit);DrawEditor(p,e);ScheduleVisualPreview(p,e);return;}
                 int n=e.Visual.Pick[d]<VHead?0:1;if(!CanPickRegion(e,n)){DrawEditor(p,e);return;}
                 e.VX=d%VW;e.VY=d/VW;e.X=e.Y=0;e.Area=new Region{Texture=n==0?"head":"body",Width=WidthFor(n),Height=HeightFor(n)};e.Name=e.Area.Texture;
                 Invalidate(e);e.Message="Location selected. Load or adjust the image.";DrawEditor(p,e);ScheduleVisualPreview(p,e);return;
@@ -3560,6 +4098,7 @@ namespace Oxide.Plugins
             Uri uri; if(!TryUrl(e.Url,out uri)){e.Message="Enter a public HTTPS image URL and press Enter first.";DrawEditor(p,e);return;}
             float last,now=Time.realtimeSinceStartup;
             if(jobs.Count>=settings.MaxConcurrentImports || (cooldown.TryGetValue(p.userID,out last)&&now-last<settings.CooldownSeconds)){e.Message="Import limit or cooldown active.";DrawEditor(p,e);return;}
+            if(!e.Reediting)e.Applied=null; // Independent imports start a new batch.
             cooldown[p.userID]=now;WakePump(cooldownPump); e.Busy=true;e.Message="Downloading source...";e.LastProgress=0;
             var j=new Job{Editor=e,ResizeMode=e.Mode,Background=new Color32(0,0,0,0)};jobs[p.userID]=j;
             DrawEditor(p,e);
@@ -3611,6 +4150,7 @@ namespace Oxide.Plugins
         {
             if(e.Closed||e.Busy||jobs.ContainsKey(p.userID)||!EditorReady(p,e))return;
             var target=EditTarget(e);
+            if(e.Reediting&&LibraryLocked(e.Owner)){e.Applied=null;ResetDesign(e);e.Message="Applied editing unavailable during library review.";DrawEditor(p,e);return;}
             if(!DesignMatchesBase(e)){e.Message="Saved tattoos changed. Discard the design before starting over.";DrawEditor(p,e);return;}
             if(clear&&e.LayerRegion>=0){e.Message="Apply or discard the layer stack before clearing saved tattoos.";DrawEditor(p,e);return;}
             if(clear&&e.Visual!=null&&e.VX<0){e.Message="Select a body location before staging a clear.";DrawEditor(p,e);return;}
@@ -3649,14 +4189,19 @@ namespace Oxide.Plugins
                 var visual=e.Visual;
                 uint baseHead=e.BaseHead,baseBody=e.BaseBody;bool needHead=n==0||visual!=null,needBody=n==1||visual!=null;
                 Color32[] headPixels=needHead?CachedPreviewRegion(e,baseHead,0):null,bodyPixels=needBody?CachedPreviewRegion(e,baseBody,1):null;
+                // Re-edit against the immutable pre-Apply native texture; never cache it
+                // under the current flattened texture CRC.
+                var editing=e.Reediting?e.Applied:null;
                 byte[] rawHead=null,rawBody=null;
-                if(needHead&&headPixels==null)
+                if(editing!=null&&n==0){headPixels=null;rawHead=editing.Base;}
+                if(editing!=null&&n==1){bodyPixels=null;rawBody=editing.Base;}
+                if(needHead&&headPixels==null&&rawHead==null)
                 {
                     try{rawHead=CaptureRenderRegion(target,0);}catch(Exception ex){err=ex.Message;}
                     if(err!=null){e.Message=err;yield break;}yield return null;
                 }
                 if(!RenderInputsCurrent(p,e,target,cancel,revision,baseHead,baseBody))yield break;
-                if(needBody&&bodyPixels==null)
+                if(needBody&&bodyPixels==null&&rawBody==null)
                 {
                     try{rawBody=CaptureRenderRegion(target,1);}catch(Exception ex){err=ex.Message;}
                     if(err!=null){e.Message=err;yield break;}yield return null;
@@ -3690,8 +4235,8 @@ namespace Oxide.Plugins
                     if(err!=null){e.Message=err;yield break;}yield return null;
                 }
                 if(!RenderInputsCurrent(p,e,target,cancel,revision,baseHead,baseBody))yield break;
-                if(needHead)RememberPreviewRegion(e,baseHead,0,headPixels);
-                if(needBody)RememberPreviewRegion(e,baseBody,1,bodyPixels);
+                if(needHead&&(editing==null||n!=0))RememberPreviewRegion(e,baseHead,0,headPixels);
+                if(needBody&&(editing==null||n!=1))RememberPreviewRegion(e,baseBody,1,bodyPixels);
                 original=n==0?headPixels:bodyPixels;other=visual==null?null:n==0?bodyPixels:headPixels;
                 if(original==null||(visual!=null&&other==null)){e.Message="Could not read existing tattoo.";yield break;}
                 // Another worker may have been admitted during capture/decode.
@@ -3699,7 +4244,7 @@ namespace Oxide.Plugins
                 if(!RenderInputsCurrent(p,e,target,cancel,revision,baseHead,baseBody))yield break;
                 var r=CopyRegion(e.Area);var active=SnapshotLayer(e);var layers=DesignLayers(e);
                 int cropLeft=CropLeft(e),cropTop=CropTop(e),cropW=CropWidth(e),cropH=CropHeight(e);
-                if(!clear&&layers.Length==0){e.Message="No placed layers.";yield break;}
+                if(!clear&&layers.Length==0&&editing==null){e.Message="No placed layers.";yield break;}
                 foreach(var layer in layers)if(RegionIndex(layer.Area)!=n){e.Message="Layer region conflict. Discard or choose the matching region.";yield break;}
                 // At most one render per editor. StagePixels is cleared before this buffer can be reused.
                 if(e.WorkPixels==null||e.WorkPixels.Length!=original.Length)e.WorkPixels=new Color32[original.Length];
@@ -3832,6 +4377,7 @@ namespace Oxide.Plugins
         {
             if(!EditorReady(p,e))return;
             var target=EditTarget(e);
+            if(e.Reediting&&(!AppliedMatches(e,target)||LibraryLocked(e.Owner))){e.Applied=null;ResetDesign(e);e.Message="Applied editing base is no longer available.";return;}
             if(!e.HasStage||e.RenderJob!=null||e.PendingRender||e.PreviewTimer!=null){e.Message="Render a current preview first.";return;}
             if(target.tattooHeadCrc!=e.BaseHead||target.tattooBodyCrc!=e.BaseBody){Invalidate(e);e.Message="Tattoo changed since preview. Render again.";return;}
             if(Volatile.Read(ref workerCount)>=workerLimit){e.ApplyQueued=true;WakePump(applyPump);e.Message="Apply queued.";return;}
@@ -3856,7 +4402,8 @@ namespace Oxide.Plugins
             try
             {
                 int n=RegionIndex(e.Area),w=WidthFor(n),h=HeightFor(n);byte[] png=Empty;
-                if(!e.StageClear)
+                if(e.Reediting&&DesignLayers(e).Length==0)png=e.Applied.Base;
+                else if(!e.StageClear)
                 {
                     var pixels=e.StagePixels;Interlocked.Increment(ref workerCount);
                     var work=Task.Run(()=>{long started=Stopwatch.GetTimestamp();try{var pngBytes=EncodeManagedPng(pixels,w,h,cancel);if(pngBytes!=null&&pngBytes.Length>NativeLimit(n)&&!cancel.Cancelled)pngBytes=EncodeManagedPng(pixels,w,h,cancel,true);return pngBytes;}finally{Interlocked.Add(ref encodeTicks,Stopwatch.GetTimestamp()-started);Interlocked.Decrement(ref workerCount);}});
@@ -3874,15 +4421,25 @@ namespace Oxide.Plugins
         {
             var target=EditTarget(e);
             if(!EditorReady(p,e)||target.tattooHeadCrc!=e.BaseHead||target.tattooBodyCrc!=e.BaseBody){Invalidate(e);e.Message="Tattoo changed since preview. Render again.";return;}
+            if(e.Reediting&&(!AppliedMatches(e,target)||LibraryLocked(e.Owner))){e.Applied=null;ResetDesign(e);e.Message="Applied editing base is no longer available.";return;}
             string reason;if(png.Length>0&&!ValidateNativePng(png,n,out reason)){e.Message="Output rejected: "+reason;return;}
             byte[] before;try{before=Existing(target,n);}catch(Exception ex){e.Message=ex.Message;return;}
-            uint crc=png.Length==0?0U:FileStorage.ComputeCrc(png);if(crc==(n==0?target.tattooHeadCrc:target.tattooBodyCrc)){ResetDesign(e);e.Message="No change; design matches saved tattoo.";return;}
+            uint crc=png.Length==0?0U:FileStorage.ComputeCrc(png);
+            if(crc==(n==0?target.tattooHeadCrc:target.tattooBodyCrc))
+            {
+                if(e.Reediting){var retained=DesignLayers(e);if(retained.Length==0)e.Applied=null;else e.Applied.Layers=retained;}
+                ResetDesign(e);e.Message="No change; design matches saved tattoo.";return;
+            }
+            var appliedLayers=settings.EnableAppliedLayerEditing&&!e.Remote&&!e.StageIsClear&&!LibraryLocked(e.Owner)?DesignLayers(e):null;
+            byte[] appliedBase=e.Reediting?e.Applied.Base:before;
             if(e.HistoryHead!=target.tattooHeadCrc||e.HistoryBody!=target.tattooBodyCrc){e.Undo.Clear();e.Redo.Clear();}
             if(e.Remote)AdminApply(p,target,n==0?png:null,n==1?png:null,"visual-apply",e.BaseHead,e.BaseBody,e);
             else Apply(p,n==0?png:null,n==1?png:null);
             if((n==0?target.tattooHeadCrc:target.tattooBodyCrc)!=crc||(n==0?target.tattooBodyCrc!=e.BaseBody:target.tattooHeadCrc!=e.BaseHead)){e.Message="Apply not confirmed. Inspect tattoo.";return;}
             e.Undo.Add(new HistoryEntry{Region=n,Data=before});e.Redo.Clear();TrimHistory(e);
-            e.HistoryHead=target.tattooHeadCrc;e.HistoryBody=target.tattooBodyCrc;ResetDesign(e);e.Message="Tattoo applied. Undo available.";
+            e.HistoryHead=target.tattooHeadCrc;e.HistoryBody=target.tattooBodyCrc;
+            e.Applied=appliedLayers!=null&&appliedLayers.Length>0&&appliedLayers.Length<=settings.MaxDraftLayers?new AppliedLayerBatch{Region=n,Head=e.HistoryHead,Body=e.HistoryBody,Base=appliedBase,Layers=appliedLayers}:null;
+            ResetDesign(e);e.Message=e.Applied!=null?"Tattoo applied. Edit Last Applied or Undo available.":"Tattoo applied. Undo available.";
         }
         private void TrimHistory(Editor e)
         {
@@ -3897,9 +4454,10 @@ namespace Oxide.Plugins
             if(e.RenderJob!=null){e.Message="Wait for preview before changing history.";return;}
             var from=redo?e.Redo:e.Undo;var to=redo?e.Undo:e.Redo;
             if(from.Count==0){e.Message=redo?"No redo available.":"No undo available.";return;}
-            if(target.tattooHeadCrc!=e.HistoryHead||target.tattooBodyCrc!=e.HistoryBody){e.Undo.Clear();e.Redo.Clear();e.Message="Tattoo changed externally. History cleared.";return;}
+            if(target.tattooHeadCrc!=e.HistoryHead||target.tattooBodyCrc!=e.HistoryBody){e.Applied=null;e.Undo.Clear();e.Redo.Clear();e.Message="Tattoo changed externally. History cleared.";return;}
             var entry=from[from.Count-1];int n=entry.Region;byte[] before;try{before=Existing(target,n);}catch(Exception ex){e.Message=ex.Message;return;}
             uint expected=entry.Data.Length==0?0:FileStorage.ComputeCrc(entry.Data),other=n==0?target.tattooBodyCrc:target.tattooHeadCrc;
+            e.Applied=null; // Undo/redo changes the native base; never retain a stale editable batch.
             if(e.Remote)AdminApply(p,target,n==0?entry.Data:null,n==1?entry.Data:null,redo?"visual-redo":"visual-undo",e.HistoryHead,e.HistoryBody,e);
             else Apply(p,n==0?entry.Data:null,n==1?entry.Data:null);
             if((n==0?target.tattooHeadCrc:target.tattooBodyCrc)==expected&&(n==0?target.tattooBodyCrc:target.tattooHeadCrc)==other)
@@ -4204,6 +4762,8 @@ namespace Oxide.Plugins
         private void QuarantineLibrary(ulong id,bool force=false)
         {
             if(!libraryReady)throw new IOException("Library storage unavailable; moderation cannot safely invalidate saved tattoos.");
+            // Review invalidates session-only editable artwork even if no library exists.
+            Editor active;if(editors.TryGetValue(id,out active)&&!active.Remote&&(active.Applied!=null||active.Reediting))CloseEditorSession(active);
             InvalidateLibraryPreviews(id);
             string dir=LibraryDir(id);Directory.CreateDirectory(dir);
             var files=Directory.GetFiles(dir);
@@ -4279,14 +4839,12 @@ namespace Oxide.Plugins
         }
         private void LibraryLabel(CuiElementContainer c,string text,float x,float y,float w,float h,int size=14)
         {
-            c.Add(new CuiLabel{Text={Text=text,FontSize=size,Align=TextAnchor.MiddleLeft,Color=ThemeSection(text)?UiAccent:size<=12?UiMuted:UiText},
+            c.Add(new CuiLabel{Text={Text=ThemeLabelText(text),FontSize=size,Align=TextAnchor.MiddleLeft,Color=ThemeSection(text)?UiAccent:size<=12?UiMuted:UiText},
                 RectTransform={AnchorMin=A(x,y),AnchorMax=A(x+w,y+h)}},LibraryRoot);
         }
         private void LibraryButton(CuiElementContainer c,LibraryUi ui,string label,string cmd,float x,float y,float w,float h,bool danger=false,bool active=false)
         {
-            c.Add(new CuiButton{Button={Color=LibraryButtonColor(cmd,danger,active),
-                Command="tsa.library "+ui.Token+" "+cmd},Text={Text=label,FontSize=13,Align=TextAnchor.MiddleCenter,Color=UiText},
-                RectTransform={AnchorMin=A(x,y),AnchorMax=A(x+w,y+h)}},LibraryRoot);
+            ThemeButton(c,LibraryRoot,label,"tsa.library "+ui.Token+" "+cmd,LibraryButtonColor(cmd,danger,active),x,y,w,h,cmd.StartsWith("select ",StringComparison.Ordinal));
         }
         private void DrawLibrary(LibraryUi ui)
         {
@@ -4327,7 +4885,7 @@ namespace Oxide.Plugins
                 if(!ui.Admin)
                 {
                     LibraryLabel(c,"NEW DESIGN NAME (press Enter)",.035f,.19f,.32f,.035f,12);
-                    c.Add(new CuiPanel{Image={Color=UiInput},RectTransform={AnchorMin=A(.035f,.14f),AnchorMax=A(.355f,.185f)}},LibraryRoot,"TSA.Library.Name");
+                    ThemeInput(c,LibraryRoot,"TSA.Library.Name",.035f,.14f,.32f,.045f);
                     c.Add(new CuiElement{Parent="TSA.Library.Name",Components={new CuiInputFieldComponent{Text=ui.Name,Command="tsa.library "+ui.Token+" name",CharsLimit=40,FontSize=13,Align=TextAnchor.MiddleLeft,Color=UiText,NeedsKeyboard=true},new CuiRectTransformComponent{AnchorMin="0.02 0",AnchorMax="0.98 1"}}});
                     LibraryButton(c,ui,"SAVE CURRENT TATTOOS","save",.035f,.085f,.32f,.045f,false,true);
                 }
@@ -4340,7 +4898,7 @@ namespace Oxide.Plugins
                     for(int i=0;i<5&&ui.VersionPage*5+i<selected.Versions.Count;i++)
                     {
                         var v=selected.Versions[selected.Versions.Count-1-ui.VersionPage*5-i];float y=.685f-i*.080f;
-                        ThemePanel(c,LibraryRoot,LibraryRoot+".Theme.Version."+i,.380f,y-.028f,.975f,y+.049f,UiHeader);
+                        ThemeCard(c,LibraryRoot,LibraryRoot+".Theme.Version."+i,.380f,y-.028f,.975f,y+.049f);
                         LibraryLabel(c,"v"+v.Number+(v==selected.Versions[selected.Versions.Count-1]?"  <color=#FA6345>LATEST</color>":""),.385f,y+.017f,.24f,.027f,12);
                         LibraryLabel(c,new DateTime(v.Ticks,DateTimeKind.Utc).ToString("yyyy-MM-dd HH:mm")+" UTC",.385f,y-.005f,.24f,.022f,11);
                         LibraryLabel(c,"Head: "+(v.HasHead?"Yes":"No")+"   Body: "+(v.HasBody?"Yes":"No"),.385f,y-.028f,.24f,.023f,11);
@@ -4730,7 +5288,13 @@ namespace Oxide.Plugins
         {
             public string Design,Name,Gender="male",Side="front",Message="Loading saved textures...";
             public int Version;
-            public bool Stale,Failed;
+            public bool Stale,Failed,CensorInverted;
+            public int Zoom=100,Pan=50;
+            public int CropW {get{return Math.Max(1,VW*100/Zoom);}}
+            public int CropH {get{return Math.Max(1,VH*100/Zoom);}}
+            public int CropX {get{return (VW-CropW)/2;}}
+            public int CropY {get{return SliderNumber(Pan/100f,0,VH-CropH);}}
+            public string CameraKey {get{return Key+":"+Zoom+":"+Pan;}}
             public float Deadline;
             public Task<LibraryPair> Read;
             public Task<PreviewDecodedPair> Decode;
@@ -4756,7 +5320,7 @@ namespace Oxide.Plugins
         private bool LibraryPreviewAllowed(LibraryUi ui)
         {return ui!=null&&ui.Actor!=null&&ui.Actor.IsConnected&&(ui.Admin?CanModerate(ui.Actor):ui.Target==ui.Actor.userID&&LibraryAllowed(ui.Actor));}
         private string LibraryCacheKey(LibraryUi ui,LibraryPreview v)
-        {return ui.Target.ToString(CultureInfo.InvariantCulture)+":"+v.Design+":"+v.Version+":"+v.Key;}
+        {return ui.Target.ToString(CultureInfo.InvariantCulture)+":"+v.Design+":"+v.Version+":"+v.CameraKey;}
         private void CacheLibraryPreview(LibraryUi ui,LibraryPreview v,byte[] bytes)
         {
             long cap=(long)settings.LibraryPreviewCacheMiB*1048576;
@@ -4819,7 +5383,7 @@ namespace Oxide.Plugins
             if(count>=Math.Min(settings.MaxLibraryPreviews,settings.MaxOpenEditors)){admissionRejected++;throw new InvalidOperationException("Too many active library inspections. Close another preview first.");}
             if(!ReserveSessions(editors.Count,count+1))throw new InvalidOperationException("Server session reservation limit reached.");
             CloseLibraryPreview(ui);ui.Confirm="";
-            ui.Preview=new LibraryPreview{Design=design,Name=name,Version=version,Deadline=Time.realtimeSinceStartup+30f};activeLibraryPreviews.Add(ui);RecordCapacity();WakePump(libraryPreviewPump);
+            ui.Preview=new LibraryPreview{Design=design,Name=name,Version=version,Gender=LibraryMannequinGender(ui),Side=DefaultModelView(),Deadline=Time.realtimeSinceStartup+30f};activeLibraryPreviews.Add(ui);RecordCapacity();WakePump(libraryPreviewPump);
             DrawLibraryPreview(ui);
         }
         // Scan the texture table without loading unrelated texture bytes. Read from
@@ -4951,7 +5515,7 @@ namespace Oxide.Plugins
                     if(v.Render!=null)
                     {
                         if(!v.Render.IsCompleted)continue;
-                        var task=v.Render;bool valid=!v.Cancel.Cancelled&&v.RenderKey==v.Key;
+                        var task=v.Render;bool valid=!v.Cancel.Cancelled&&v.RenderKey==v.CameraKey;
                         v.Render=null;v.Cancel=null;
                         if(valid)
                         {
@@ -4984,7 +5548,11 @@ namespace Oxide.Plugins
                         break;
                     }
                     VisualMap map;string error;
-                    if(!TryAcquireVisualMap(v.Key,out map,out error)){if(error!=null)throw new InvalidDataException(error);continue;}
+                    if(!TryAcquireVisualMap(v.Key,out map,out error))
+                    {
+                        if(error!=null)throw new InvalidDataException(error);
+                        continue;
+                    }
                     if(v.Head==null||v.Body==null)
                     {
                         if(!v.DecodeAttempted)
@@ -5006,7 +5574,8 @@ namespace Oxide.Plugins
                         break; // At most one native texture decode per polling interval.
                     }
                     libraryCacheMisses++;var head=v.Head;var body=v.Body;var cancel=new Job();
-                    v.Cancel=cancel;v.RenderKey=v.Key;Interlocked.Increment(ref workerCount);
+                    int cropX=v.CropX,cropY=v.CropY,cropW=v.CropW,cropH=v.CropH;
+                    v.Cancel=cancel;v.RenderKey=v.CameraKey;Interlocked.Increment(ref workerCount);
                     try
                     {
                         v.Render=Task.Run(()=>{
@@ -5015,7 +5584,7 @@ namespace Oxide.Plugins
                             {
                                 if(cancel.Cancelled)return null;
                                 var image=MakeBodyPreview(map,head,body);
-                                return cancel.Cancelled?null:EncodeManagedPng(image,VW,VH,cancel);
+                                return cancel.Cancelled?null:EncodeManagedPng(CropPreview(image,cropX,cropY,cropW,cropH),cropW,cropH,cancel);
                             }
                             finally{Interlocked.Add(ref libraryPreviewWorkerTicks,Stopwatch.GetTimestamp()-tick);Interlocked.Decrement(ref workerCount);}
                         });
@@ -5047,18 +5616,28 @@ namespace Oxide.Plugins
             LibraryLabel(c,"01   BODY MODEL",.035f,.71f,.24f,.04f,15);
             LibraryButton(c,ui,"MALE","previewgender male",.035f,.65f,.115f,.05f,false,v.Gender=="male");
             LibraryButton(c,ui,"FEMALE","previewgender female",.16f,.65f,.115f,.05f,false,v.Gender=="female");
-            LibraryLabel(c,"02   MODEL VIEW",.035f,.56f,.24f,.04f,15);
-            LibraryButton(c,ui,"FRONT","previewside front",.035f,.50f,.115f,.05f,false,v.Side=="front");
-            LibraryButton(c,ui,"BACK","previewside back",.16f,.50f,.115f,.05f,false,v.Side=="back");
-            LibraryButton(c,ui,"SIDE A","previewside side-a",.035f,.44f,.115f,.05f,false,v.Side=="side-a");
-            LibraryButton(c,ui,"SIDE B","previewside side-b",.16f,.44f,.115f,.05f,false,v.Side=="side-b");
+            LibraryLabel(c,"02   CAMERA",.035f,.56f,.24f,.04f,15);
+            bool orbit=IsOrbitView(v.Side);int angle=ViewAngle(v.Side);var angles=orbit?OrbitAngles:LegacyAngles;
+            string slider="TSA.Slider.Library."+ui.Token+".";
+            if(Math.Abs(ViewPitch(v.Side))==90)LibraryLabel(c,"POLE VIEW / ADJUST PITCH",.35f,.13f,.30f,.045f,12);
+            else{LibraryLabel(c,"YAW / "+angle+"°",.35f,.166f,.30f,.027f,12);SliderTrack(c,LibraryRoot,slider+"yaw",.35f,.13f,.30f,.03f,angle/(float)angles[angles.Length-1]);}
+            LibraryLabel(c,"ZOOM",.305f,.742f,.052f,.028f,10);
+            VerticalSliderTrack(c,LibraryRoot,slider+"zoom",.325f,.29f,.018f,.44f,Math.Max(0,Array.IndexOf(SliderZooms,v.Zoom))/3f);
+            LibraryLabel(c,v.Zoom+"%",.305f,.25f,.052f,.028f,10);
+            LibraryLabel(c,"PAN",.63f,.742f,.04f,.028f,10);
+            VerticalSliderTrack(c,LibraryRoot,slider+"pan",.64f,.29f,.017f,.44f,PanFraction(v.CropY,v.CropH));
+            if(orbit){LibraryLabel(c,"PITCH",.665f,.742f,.04f,.028f,10);VerticalSliderTrack(c,LibraryRoot,slider+"pitch",.68f,.29f,.017f,.44f,(ViewPitch(v.Side)+90)/180f);LibraryLabel(c,ViewPitch(v.Side)+"°",.665f,.25f,.04f,.028f,10);}
+            LibraryButton(c,ui,"RESET VIEW","previewreset",.035f,.48f,.24f,.045f);
+            if(settings.EnablePreviewCensorship)LibraryButton(c,ui,ShowCensor(v.CensorInverted)?"CENSOR ON":"CENSOR OFF","previewcensor",.035f,.42f,.24f,.045f,false,ShowCensor(v.CensorInverted));
             LibraryLabel(c,"03   INSPECTION",.73f,.79f,.23f,.04f,15);
             LibraryLabel(c,"Saved head and body textures",.73f,.64f,.235f,.05f,13);
             LibraryLabel(c,"Read-only mannequin preview.\nThe player's appearance is unchanged.",.73f,.50f,.235f,.12f,13);
             LibraryLabel(c,ui.Admin?"Back to Library to delete or review saved versions.":"Back to Library to wear or manage this design.",.73f,.35f,.235f,.12f,13);
+            c.Add(new CuiPanel{Image={Color=UiBorder},RectTransform={AnchorMin="0.5 0.48",AnchorMax="0.5 0.48",OffsetMin="-137 -218",OffsetMax="137 218"}},LibraryRoot,"TSA.Library.Inspect.Frame");
             c.Add(new CuiPanel{Image={Color=UiCard},RectTransform={AnchorMin="0.5 0.48",AnchorMax="0.5 0.48",OffsetMin="-135 -216",OffsetMax="135 216"}},LibraryRoot,"TSA.Library.Inspect.Image");
             if(v.Crc!=0)c.Add(new CuiElement{Parent="TSA.Library.Inspect.Image",Components={new CuiRawImageComponent{Png=v.Crc.ToString(CultureInfo.InvariantCulture),Color="1 1 1 1"},new CuiRectTransformComponent{AnchorMin="0 0",AnchorMax="1 1"}}});
             else c.Add(new CuiLabel{Text={Text=v.Failed?"Preview unavailable":"Loading saved design...",FontSize=15,Align=TextAnchor.MiddleCenter,Color=UiMuted},RectTransform={AnchorMin="0 0",AnchorMax="1 1"}},"TSA.Library.Inspect.Image");
+            if(v.Crc!=0&&ShowCensor(v.CensorInverted))AddMannequinCensor(c,"TSA.Library.Inspect.Image",v.Gender,v.Side,v.CropX,v.CropY,v.CropW,v.CropH);
             LibraryLabel(c,v.Message,.035f,.025f,.80f,.05f,13);
             LibraryLabel(c,"Made by Snus",.85f,.015f,.13f,.03f,12);
             CuiHelper.DestroyUi(p,LibraryRoot);SendUi(p,c);
@@ -5067,10 +5646,15 @@ namespace Oxide.Plugins
         {
             var v=ui.Preview;if(v==null||!LibraryPreviewAllowed(ui))return;
             if(op=="previewback"){CloseLibraryPreview(ui);DrawLibrary(ui);return;}
+            if(op=="previewcensor"&&settings.EnablePreviewCensorship){v.CensorInverted=!v.CensorInverted;DrawLibraryPreview(ui);return;}
             if(v.Failed||v.Stale)return;
-            if(op=="previewgender"&&(key=="male"||key=="female"))
+            int cameraValue;
+            if(op=="previewreset"){v.Zoom=100;v.Pan=50;v.Side=DefaultModelView();}
+            else if(op=="previewzoom"&&int.TryParse(key,out cameraValue)&&Array.IndexOf(SliderZooms,cameraValue)>=0){if(v.Zoom==cameraValue)return;v.Zoom=cameraValue;if(v.Zoom==100)v.Pan=50;}
+            else if(op=="previewpan"&&int.TryParse(key,out cameraValue)&&cameraValue>=0&&cameraValue<=100){if(v.Pan==cameraValue||v.Zoom==100)return;v.Pan=cameraValue;}
+            else if(op=="previewgender"&&(key=="male"||key=="female"))
             {if(v.Gender==key)return;v.Gender=key;}
-            else if(op=="previewside"&&(key=="front"||key=="back"||key=="side-a"||key=="side-b"))
+            else if(op=="previewside"&&IsBareOrbit(key))
             {if(v.Side==key)return;v.Side=key;}
             else return;
             if(v.Cancel!=null)v.Cancel.Cancelled=true;
