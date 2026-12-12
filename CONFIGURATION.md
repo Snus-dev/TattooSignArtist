@@ -1,4 +1,4 @@
-# Configuration and data
+# Configuration and data — v0.10.11
 
 [Back to README](README.md) · [Installation](INSTALLATION.md) · [Permissions](PERMISSIONS.md) · [Performance](PERFORMANCE.md)
 
@@ -28,9 +28,40 @@ The `Chat` object is automatically added on reload when upgrading from v0.9.7. D
 
 The official avatar is supplied through Steam, not an image download by the plugin. Keep the selected account's public avatar unchanged. Invalid colours fall back to the defaults; invalid IDs fall back to `0`. Reload after editing. No new permissions or dependencies are required.
 
-## Orbit preview settings (v0.10.11)
+## Orbit preview and editor settings
 
-`EnablePreviewCensorship` and `DefaultPreviewCensorship` default to true. The first controls whether the preview overlay feature is available; the second sets its initial state. The overlay never alters native tattoo pixels. `EnableTexturedMannequin` remains configurable; compact orbit is the default. Old `EnableExperimentalOrbit` and `DefaultOrbitView` values are normalized to true. Retain old assets if existing drafts need them.
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `EnablePreviewCensorship` | true | Enables the optional preview overlay and toggle. False disables the overlay entirely. |
+| `DefaultPreviewCensorship` | true | Initial state of the overlay in each session. |
+| `EnableTexturedMannequin` | true | Use the textured mannequin rather than the lighting-only preview. |
+| `AutoSelectMannequinGender` | true | Select representative gender from target; false uses male as default. |
+| `EnableAppliedLayerEditing` | true | Allow re-editing applied layers within the same session. |
+| `EnableDirectLayerSelection` | true | Enable direct layer selection. |
+| `EnableExperimentalOrbit` | true | Legacy config key; forced true during initialization. |
+| `DefaultOrbitView` | true | Legacy config key; forced true during initialization. |
+
+The overlay never changes native tattoo data and is not a moderation guarantee. Retain old maps if existing drafts need them.
+
+### Import options
+
+| Setting | Default / range |
+| --- | --- |
+| `MaxDownloadBytes` | 12,582,912; 1,024–16,777,216 |
+| `MaxImageDimension` | 4096; 64–8192 |
+| `MaxSourcePixels` | 16,777,216; 262,144–16,777,216 (GUI additionally capped at 4,194,304) |
+| `TimeoutSeconds` | 25; 5–60 |
+| `CooldownSeconds` | 10; 1–3600 |
+| `MaxConcurrentImports` | 2; 1–4 |
+| `MaxRedirects` | 5; 0–10 |
+| `AllowAllHttpsHosts` | true; false restricts hosts to AllowedHosts |
+| `AllowedHosts` | i.imgur.com, cdn.discordapp.com, media.discordapp.net, raw.githubusercontent.com |
+| `AllowJpegInput` | true |
+| `AutoResizeImages` | true |
+| `ResizeMode` | fit on a fresh config; fit, stretch or crop |
+| `BackgroundColor` | transparent on a fresh config; transparent or #RRGGBB |
+
+Legacy sizing fields remain for migration, including PreserveAspectRatio, PadTransparentBackground and RequireNativeDimensions. Native output is always native-sized. Keep network egress restrictions independent of plugin URL validation.
 
 ## File layout and selected settings
 
@@ -44,6 +75,10 @@ oxide/
     └── TattooSignArtist/
         ├── <model-view>.png
         ├── <model-view>.map.gz
+        ├── textured/
+        │   └── <model-view>.png
+        ├── drafts/
+        │   └── <SteamID64>.draft
         ├── library/
         │   └── <SteamID64>/
         │       ├── designs.bin
@@ -79,7 +114,7 @@ oxide/
 | `MaxLibraryVersions` | Versions per design (default 5). |
 | `MaxLibraryMiB` | Named-design storage budget per player (default 32 MiB). |
 | `LibraryPreviewCacheMiB` | Rendered preview cache budget (default 8 MiB; 0 disables caching, maximum 32 MiB and 64 entries). |
-| `PreloadVisualMaps` | Asynchronously preload the eight visual maps (default true). |
+| `PreloadVisualMaps` | Asynchronously preload the two compact front views (default true); all other angles load on demand. |
 | `PickerButtonsPerFrame` | Global picker-button delivery cap (default 48, range 16–96). |
 | `MaxNativeSessions` | Default 24. Maximum plugin-managed native sessions (1–128). |
 | `MaxOpenLibraries` | Default 48. Maximum open personal and administrative library interfaces (1–256). |
@@ -98,7 +133,7 @@ oxide/
 | Balanced | 250 ms | 2 | 64 MiB | 5 |
 | Quality | 150 ms | 2 | 128 MiB | 10 |
 
-Individual configuration overrides may change these defaults. Adaptive placement sampling is independent of the performance profile, with up to 16 samples per projected pixel. The preview and final export share staged pixels; native output dimensions remain unchanged.
+Individual configuration overrides may change these defaults. Orbit projection uses baked subpixel coordinates; legacy and orbit sampling paths differ. Performance profiles do not change native texture dimensions. The preview and final export share staged pixels; native output dimensions remain unchanged.
 
 ### Profile overrides
 

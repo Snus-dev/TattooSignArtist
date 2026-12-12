@@ -1,120 +1,117 @@
-# Commands
+# Commands — v0.10.11
 
-For v0.10.11, existing permissions and commands remain. `/tsil appearance` provides appearance diagnostics. Studio and library camera controls include yaw, pitch, pan, zoom and preview censorship; see [release notes](RELEASE-0.10.11.md).
+[Home](README.md) · [Installation](INSTALLATION.md) · [Commands](COMMANDS.md) · [Permissions](PERMISSIONS.md) · [Configuration](CONFIGURATION.md) · [Performance](PERFORMANCE.md)
 
-## Personal import
+Arguments in angle brackets are required; square brackets denote optional arguments. Commands are in-game chat unless otherwise specified. Use lower-case subcommands. Quote player names containing spaces or use SteamID64.
 
-```text
-/tsil gui
-/tsil help
-/tsil head <url> [fit|stretch|crop] [transparent|#RRGGBB]
-/tsil body <url> [fit|stretch|crop] [transparent|#RRGGBB]
-/tsil both <head-url> <body-url> [mode] [background]
-/tsil clear head
-/tsil clear body
-/tsil clear both
-/tsil status
-/tsil cancel
-/tsil debug
-/tsil perf
-/tsil benchmark
-/tsil cache
-/tsil cache clear
-/tsil cache warm
-/tsil region list
-/tsil region set <name> <head|body> <front|back> <x> <y> <width> <height>
-/tsil region remove <name>
-```
+## Personal custom imports and Creative Studio
 
-Personal access requires the use permission or the configured Rust admin exemption (see permissions). `debug`, `perf`, `cache`, `cache clear`, `cache warm` and `region set/remove` additionally require the admin permission; personal `benchmark` and `region list` remain available to authorized users. F1 alternative: `tattoosignartist.import <arguments>`.
+Requires `tattoosignartist.use` or the configured Rust administrator exemption; import bans, remote locks and native sessions can restrict access.
 
-### Image import options
-
-| Option | Description |
+| Command | Action |
 | --- | --- |
-| `fit` | Preserve aspect ratio and fit within the texture. |
-| `stretch` | Stretch the image to fill the texture. |
-| `crop` | Fill the texture while preserving aspect ratio, cropping excess content. |
-| `transparent` | Use a transparent background. |
-| `#RRGGBB` | Use a custom hexadecimal background color. |
+| `/tsil`, `/tsil help` | Help |
+| `/tsil gui`, `/tsil editor` | Open Creative Studio |
+| `/tsil head <url> [mode] [background]` | Import head texture only |
+| `/tsil body <url> [mode] [background]` | Import body texture only |
+| `/tsil both <head-url> <body-url> [mode] [background]` | Import both textures |
+| `/tsil clear <head\|body\|both>` | Clear selected texture regions |
+| `/tsil cancel` | Cancel active import job |
+| `/tsil status` | Version, resize settings, import and texture CRC status |
+| `/tsil appearance` | Read-only native appearance and legacy candidate diagnostics |
+| `/tsil benchmark` | Indexed candidate count; select a position in the visual editor first |
+| `/tsil region list` | List calibrated UV presets |
 
-Example:
+Modes: `fit` (preserve aspect ratio), `stretch` (fill without preserving aspect ratio), `crop` (fill and crop; aliases `fill` and `crop-to-fill`). Background: `transparent` or `#RRGGBB`. Defaults are configurable. Personal imports also accept the legacy `replace` argument, which is ignored.
 
-```text
-/tsil body <url> fit transparent
-```
+Example: `/tsil body https://example.com/tattoo.png fit transparent` (replace the example URL with a real direct image URL). Single-region import preserves the other region.
 
-## Performance diagnostics (v0.9.7–v0.9.8)
+The GUI supplies camera yaw, pitch, zoom, pan, reset and optional censorship, numeric transforms and draggable handles, placement, mirroring, kept layers and explicit draft saving. Staging does not apply native textures until Apply. Undo/Redo handle committed session changes; same-session applied-layer editing is optional.
 
-- `/tsil perf` — report cache, render, map loading, preview capture, CUI serialization/publication and picker queue statistics, library timing, cache hits/misses, background I/O activity, work-pump counts, callback/error counts, start/stop counts, uptime and known retained-payload estimates.
-- `/tsil cache` — display performance/cache statistics.
-- `/tsil cache clear` — clear shared map cache and queued preloads; open editors retain referenced maps.
-- `/tsil cache warm` — asynchronously queue all eight visual maps for preloading.
+## Shared diagnostics and UV regions
 
-These commands require the existing personal-access and moderation gates. Cache loading is subject to the configured memory budget. Cumulative statistics reset on plugin reload. v0.9.6–v0.9.7 add session current/peak/limit counters, rejected admissions, charged-frame maxima, queue depth/expiry/wait buckets, managed PNG decode/fallback counters, staged capture/publication times and latency histograms. The F1 alternative is `tattoosignartist.import perf` (authorized player; replies follow the existing in-game path). Direct dedicated-server/RCON performance diagnostics are not yet implemented. The stale `/tsil help` version label was corrected in v0.9.8. Player chat replies now use configurable native chat branding; command syntax and permissions are unchanged. The retained-payload estimate is not total plugin RAM, and the managed heap estimate is server-wide. When all interfaces and sessions close and pending work drains, housekeeping may take until its next 30/60-second tick to stop after cooldowns expire. Open inspections and native sessions retain permission checks. Compare idle callback deltas rather than absolute cumulative Oxide counters.
+These require both personal custom-import access and `tattoosignartist.admin`.
 
-## Creative Studio
+| Command | Action |
+| --- | --- |
+| `/tsil debug` | Status plus server-side native API diagnostics |
+| `/tsil perf` | Scheduler, latency, cache, capacity, rendering, CUI and library statistics |
+| `/tsil cache` | Performance/cache statistics |
+| `/tsil cache clear` | Clear shared cache, queued maps and failures; active editors retain their maps |
+| `/tsil cache warm` | Queue only the two default front maps; other angles load on demand |
+| `/tsil region set <name> <head\|body> <front\|back> <x> <y> <width> <height>` | Save shared calibrated UV rectangle |
+| `/tsil region remove <name>` | Remove shared preset |
 
-Open `/tsil gui` for visual placement. Use the GUI for zoom, numeric transforms, mirroring, kept layers, explicit draft saving and recovery, download cancellation, and staged Apply. Drafts and layers do not modify the player's saved tattoos until Apply; Undo/Redo operate on committed changes within the editing session.
+Region coordinates are top-left native texture pixels, within 512 × 512 (head) or 2048 × 1024 (body). Up to 40 presets. Reopen the editor after modifying presets. Benchmark reports a candidate bound, not FPS. Retained-payload estimates are not total RAM. See [Performance](PERFORMANCE.md).
 
-## Native 3D (experimental, opt-in; independent permission since v0.8.3)
+## Optional native editor
 
-- `/tattoo` or `/tsil native` — open your own character in Rust's native editor (requires `tattoosignartist.native.use`, not custom-import permission).
-- `/tsil native status` — display native mode/session status.
-- `/tsil admin native <player>` — open a nearby player's native editor (moderator permission, in-game only).
+| Command | Action |
+| --- | --- |
+| `/tattoo`, `/tsil native` | Open own native Rust editor |
+| `/tsil native status` | Show managed native session status / mode |
+| `/tsil admin native <player>` | Moderator launches nearby player's native editor |
 
-Enable `EnableNative3D` in the configuration first. Personal native permission is explicit even for Rust administrators. Import bans apply to personal native sessions launched through the plugin. Stand within 2.5 m for remote launch. Finish or discard the session in Rust before using custom PNG placement again. Native pending edits are not controlled by the plugin's undo/redo or cancel command.
+Enable `EnableNative3D` first. Personal launch requires explicit native permission, not custom-import access. Admin launch requires moderation permission and an eligible nearby player (within 2.5 m). Finish or discard native edits in Rust; custom PNG placement and plugin Undo/Redo are separate.
 
 ## Personal Tattoo Library
 
-Requires `tattoosignartist.library.use`, enabled library mode, and an unrestricted personal library. No custom import permission is required.
+Requires `tattoosignartist.library.use`, enabled library mode and unrestricted access.
 
-```text
-/tsil library
-/tsil library help
-/tsil library list
-/tsil library save <name>
-/tsil library wear <design-id> <version>
-/tsil library checkpoint
-/tsil library restore
-/tsil library undo
-```
+| Command | Action |
+| --- | --- |
+| `/tsil library`, `/tsil library gui` | Open library |
+| `/tsil library help` | Help |
+| `/tsil library list` | List saved designs and versions |
+| `/tsil library save <name>` | Save current tattoo pair |
+| `/tsil library wear <design-id> <version>` | Apply saved version |
+| `/tsil library checkpoint` | Save recovery checkpoint (requires LibraryAutoSave) |
+| `/tsil library restore` | Restore recovery snapshot |
+| `/tsil library undo` | Undo last library application |
 
-Use the GUI to add versions, delete saved versions or designs, and inspect mannequin previews of saved designs, recovery and undo snapshots. A checkpoint replaces the recovery snapshot; take it before radiation damage. Background operations may return a queued message before completion.
+Names can contain 1–40 letters, numbers, spaces, hyphens or underscores. Version numbers are positive integers. Adding versions, deletion and preview inspection are GUI actions, not additional public chat commands. Mutation operations may queue and require a safe player state. Take a checkpoint before radiation exposure; restore manually.
 
-## Library moderation
+## Moderator commands
 
-Requires `tattoosignartist.admin` in-game. The GUI accepts player names or SteamID64, including offline libraries by ID.
+Requires `tattoosignartist.admin` in-game. Dedicated server console/RCON uses the prefix `tattoosignartist.admin` in place of `/tsil admin`.
 
-```text
-/tsil admin library <player|SteamID64>
-/tsil admin library <player|SteamID64> list
-/tsil admin library <player|SteamID64> lock
-/tsil admin library <player|SteamID64> release
-/tsil admin library <player|SteamID64> purge
-/tsil admin library <player|SteamID64> delete <design-id> <version>
-/tsil admin library <player|SteamID64> deleteall <design-id>
-```
+| Subcommand after prefix | Action |
+| --- | --- |
+| `help` | Moderation help |
+| `gui` | Open dashboard (in-game only) |
+| `edit <player>` | Remote Creative Studio (in-game only) |
+| `native <player>` | Nearby native editor (in-game only) |
+| `inspect <player>` | CRCs, restrictions, backup and job status |
+| `clear <player> <head\|body\|both>` | Clear target tattoo |
+| `set <player> head <url> [mode] [background]` | Import target head |
+| `set <player> body <url> [mode] [background]` | Import target body |
+| `set <player> both <head-url> <body-url> [mode] [background]` | Import both |
+| `backups <player>` | List latest and archived backups |
+| `restore <player> [backup-id]` | Restore latest or chosen archive |
+| `ban <player\|SteamID64>` | Restrict personal plugin access |
+| `unban <player\|SteamID64>` | Remove import restriction |
+| `cancel <player>` | Cancel target import and close target plugin editors |
 
-Use the moderation GUI to inspect saved versions, recovery and undo on the mannequin without applying them. Release approves every retained snapshot; inspect all relevant saves first. Purge deletes all personal saved designs, recovery and undo and releases quarantine. Delete/deleteall quarantine retained data. For server console/RCON, use `tattoosignartist.admin library <player|SteamID64> ...`; graphical inspection requires an in-game moderator.
+Targets are online/sleeping entities selected by unique name or SteamID64. Ban/unban also accept offline SteamID64. Tattoo mutations require a ready target outside the native editor.
 
-## Moderation
+## Moderator library commands
 
-```text
-/tsil admin help
-/tsil admin gui
-/tsil admin edit <player>
-/tsil admin native <player>
-/tsil admin inspect <player>
-/tsil admin clear <player> <head|body|both>
-/tsil admin restore <player> [backup-id]
-/tsil admin backups <player>
-/tsil admin ban <player|SteamID64>
-/tsil admin unban <player|SteamID64>
-/tsil admin cancel <player>
-/tsil admin set <player> head <url> [mode] [background]
-/tsil admin set <player> body <url> [mode] [background]
-/tsil admin set <player> both <head-url> <body-url> [mode] [background]
-```
+Use `/tsil admin library <player|SteamID64>` followed by the action below. Server console/RCON uses `tattoosignartist.admin library <player|SteamID64>`. Offline libraries can be addressed by ID.
 
-Targets can be online or sleeping player entities, selected by SteamID64 or unique name match. Ban/unban also accept offline SteamID64. For server console/RCON, replace `/tsil admin` with `tattoosignartist.admin`; GUI/edit/native require an in-game moderator. Restore without an ID uses the previous backed-up state; `backups` lists available archives, and an ID selects a named archive. Destructive dashboard actions require confirmation by default; console commands retain their existing permission checks. Player chat replies are targeted, not global broadcasts.
+| Action | Effect |
+| --- | --- |
+| No action | Open library in-game; list from server console |
+| `list` | List saved records |
+| `lock` | Quarantine |
+| `delete <design-id> <version>` | Delete selected version and quarantine |
+| `deleteall <design-id>` | Delete design and quarantine |
+| `release` | Approve retained records and release quarantine |
+| `purge` | Remove saved designs, recovery and undo, then release quarantine |
+
+Inspect all relevant retained snapshots before releasing a quarantine. GUI inspection does not apply tattoos. Destructive operations should be used carefully.
+
+## Console access
+
+- Authorized player F1: `tattoosignartist.import <arguments>`, e.g. `tattoosignartist.import perf`. This routes through the same personal command handler.
+- Server console/RCON: `tattoosignartist.admin <subcommand>`, e.g. `tattoosignartist.admin inspect <SteamID64>`. Direct server-console personal commands, including perf, are not supported.
+- `tsa.editor`, `tsa.library` and `tsa.moderation` are internal session-bound GUI callbacks, not administrator commands.

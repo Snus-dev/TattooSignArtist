@@ -1,21 +1,24 @@
 # v0.10.11 — Unified UI Refresh
 
-Maintainer-approved source. This repository version is **source-only until the compact runtime assets are published**. Do not treat its automatic GitHub ZIP as a complete fresh installation. The previous complete v0.9.8 installation is available at [this commit](https://github.com/Snus-dev/TattooSignArtist/tree/0e6c7cc795cccb8311eddd4d854025c50b6716a1). Main now contains v0.10.11; the compact assets must be installed separately.
+[Home](README.md) · [Installation](INSTALLATION.md) · [Commands](COMMANDS.md) · [Permissions](PERMISSIONS.md) · [Configuration](CONFIGURATION.md) · [Performance](PERFORMANCE.md)
 
-## Cumulative changes since v0.9.8
+Maintainer-approved build, published on main. [Download the complete repository ZIP](https://github.com/Snus-dev/TattooSignArtist/archive/refs/heads/main.zip).
 
-- Two representative light-skinned male and female mannequins, textured orbit preview by default; old model generations no longer required for fresh installs.
-- 38 baked views per gender: yaw at 30-degree intervals, pitch at -45, 0 and +45 degrees, plus fixed-yaw top and bottom views.
-- Draggable camera controls for yaw, pitch, zoom and vertical pan; independent reset. Preview refreshes on slider release.
-- Preview-only censorship toggle and refined coverage; no change to native tattoo textures.
-- Experimental geometry-based tattoo projection and same-session applied-layer editing; native UV correspondence is not independently verified.
-- Unified warm charcoal / Rust-orange custom UI: Creative and Admin Studio, library, saved design inspection, moderation and loading dialog. Better contrast, card hierarchy, outlined controls and slider styling.
-- Existing permissions, native editor, library, recovery, moderation, chat branding and scheduler retained.
+## Changes
 
-## Install and upgrade
+- Unified charcoal and Rust-orange styling across custom studio, library, inspection, moderation and loading screens.
+- Compact representative male/female mannequins with 38 views each and matching geometry-based projection maps.
+- Independent draggable yaw, pitch, zoom and vertical pan controls; camera reset; optional preview-only censorship.
+- Same-session applied-layer editing and direct selection; existing library, moderation, recovery, chat branding, native editor and scheduler retained.
 
-Existing v0.10.8–v0.10.10 installations with the compact assets: replace the plugin C# file and reload. Fresh installs require 228 runtime assets (76 lighting PNGs, 76 textured PNGs and 76 projection maps) from the compact asset package. Preserve previous maps for existing drafts and never delete runtime player data. See INSTALLATION.md.
+## Installation
 
-The maintainer approved this exact build for publication. No independent Rust compilation, broad regression testing or cross-platform live testing is claimed here. Continuous 3D rendering and exact player-specific model reconstruction are not implemented. Asset redistribution rights should be confirmed before public upload.
+All 228 required compact runtime assets are present in the repository: 76 lighting PNGs, 76 textured PNGs and 76 compressed projection maps. Existing v0.10.8+ installations with intact compact assets require only the source replacement. Earlier installs should merge the full assets and retain older draft maps where needed.
 
-Verified source Git blob: `be600fe921c14e70ee973dc5642bdd0293e0556f`.
+See [Installation](INSTALLATION.md) and [Changelog](CHANGELOG.md).
+
+## Verification and limitations
+
+The approved C# source is unchanged (Git blob `be600fe921c14e70ee973dc5642bdd0293e0556f`). Repository asset paths are complete. The native UV correspondence is experimental; representative models are not exact player appearance, rotation is discrete and previews update upon slider release. No independent v0.10.11 cross-platform compilation, full regression or concurrent-player benchmark is claimed. Censorship is not a moderation filter.
+
+No new runtime dependency is required. Confirm redistribution rights for Rust-derived assets before redistribution.

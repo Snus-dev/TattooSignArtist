@@ -1,9 +1,6 @@
-# Game-derived data and server runtime files
-data/
-!/data/
-/data/*
-oxide/
-carbon/
+# Server/runtime data and build artifacts
+/oxide/
+/carbon/
 RustDedicated_Data/
 RustClient_Data/
 Bundles/
@@ -13,6 +10,7 @@ Bundles/
 *.log
 *.zip
 *.tmp
+*.stage
 .env
 .env.*
 bin/
@@ -20,22 +18,22 @@ obj/
 .vs/
 __pycache__/
 
-# Only the generated editor assets; never include player or server runtime data.
+# Only compact preview assets are permitted under data/.
+# Never commit personal libraries, drafts, moderation storage or configuration.
+/data/*
 !/data/TattooSignArtist/
 /data/TattooSignArtist/*
-!/data/TattooSignArtist/female-back.png
-!/data/TattooSignArtist/female-back.map.gz
-!/data/TattooSignArtist/female-front.png
-!/data/TattooSignArtist/female-front.map.gz
-!/data/TattooSignArtist/female-side-a.png
-!/data/TattooSignArtist/female-side-a.map.gz
-!/data/TattooSignArtist/female-side-b.png
-!/data/TattooSignArtist/female-side-b.map.gz
-!/data/TattooSignArtist/male-back.png
-!/data/TattooSignArtist/male-back.map.gz
-!/data/TattooSignArtist/male-front.png
-!/data/TattooSignArtist/male-front.map.gz
-!/data/TattooSignArtist/male-side-a.png
-!/data/TattooSignArtist/male-side-a.map.gz
-!/data/TattooSignArtist/male-side-b.png
-!/data/TattooSignArtist/male-side-b.map.gz
+!/data/TattooSignArtist/textured/
+/data/TattooSignArtist/textured/*
+!/data/TattooSignArtist/male-orbit[0-9][0-9][0-9]n.png
+!/data/TattooSignArtist/male-orbit[0-9][0-9][0-9]n.map.gz
+!/data/TattooSignArtist/textured/male-orbit[0-9][0-9][0-9]n.png
+!/data/TattooSignArtist/male-orbit[0-9][0-9][0-9]p[0-9][0-9][0-9]n.png
+!/data/TattooSignArtist/male-orbit[0-9][0-9][0-9]p[0-9][0-9][0-9]n.map.gz
+!/data/TattooSignArtist/textured/male-orbit[0-9][0-9][0-9]p[0-9][0-9][0-9]n.png
+!/data/TattooSignArtist/female-orbit[0-9][0-9][0-9]n.png
+!/data/TattooSignArtist/female-orbit[0-9][0-9][0-9]n.map.gz
+!/data/TattooSignArtist/textured/female-orbit[0-9][0-9][0-9]n.png
+!/data/TattooSignArtist/female-orbit[0-9][0-9][0-9]p[0-9][0-9][0-9]n.png
+!/data/TattooSignArtist/female-orbit[0-9][0-9][0-9]p[0-9][0-9][0-9]n.map.gz
+!/data/TattooSignArtist/textured/female-orbit[0-9][0-9][0-9]p[0-9][0-9][0-9]n.png
