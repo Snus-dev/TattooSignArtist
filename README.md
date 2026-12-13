@@ -34,7 +34,7 @@ Native output uses 512 × 512 head and 2048 × 1024 body textures. The optional 
 2. Copy `TattooSignArtist.cs` to `oxide/plugins/`.
 3. Merge `data/TattooSignArtist/` into `oxide/data/TattooSignArtist/`, preserving the `textured/` subdirectory and compressed `.map.gz` files.
 4. Run `oxide.reload TattooSignArtist`.
-5. Grant the features you want:
+5. For a full-featured player setup, grant the features you want (for native-only players, use the [native-only setup below](#native-only-server-setup--tattoo) instead):
 
 ```text
 oxide.grant group default tattoosignartist.use
@@ -44,7 +44,78 @@ oxide.grant group admin tattoosignartist.admin
 
 All 228 compact runtime assets are included in the repository. No Python restoration step is needed for the GitHub ZIP. Existing v0.10.8+ installations only need the updated C# source if their assets are intact. Back up player data before upgrading.
 
-For optional native editing, set `EnableNative3D` to true, reload and grant `tattoosignartist.native.use`. See [Installation](INSTALLATION.md) and [Permissions](PERMISSIONS.md).
+For optional native editing, set `EnableNative3D` to true, reload and grant `tattoosignartist.native.use`. For servers where only staff may import custom artwork, follow the dedicated setup below.
+
+## Native-only server setup — `/tattoo`
+
+Server owners can offer Rust's built-in tattoo editor to regular players without allowing custom image imports. Administrators retain the full TattooSignArtist toolset, including Creative Studio, custom PNG/JPEG imports, personal libraries, remote editing, backups and moderation.
+
+Players simply type **`/tattoo`** in chat to open their own character in Rust's native tattoo editor. `/tsil native` is an alternative command. No custom-import permission is needed.
+
+### 1. Enable native editing
+
+After installing the plugin and its assets, edit `oxide/config/TattooSignArtist.json`. Set these values in the existing configuration (do not replace the entire file):
+
+```json
+{
+  "EnableNative3D": true,
+  "RequirePermissionForAdmins": true,
+  "EnableTattooLibrary": true
+}
+```
+
+Native editing is experimental and disabled by default. Requiring explicit custom-import permission for Rust administrators makes the access policy predictable; the admin group will receive that permission below. Keep the library enabled so administrators can still use their personal libraries.
+
+Reload from the server console:
+
+```text
+oxide.reload TattooSignArtist
+```
+
+### 2. Restrict regular players to the native editor
+
+Run these commands in the dedicated server console or RCON:
+
+```text
+oxide.revoke group default tattoosignartist.use
+oxide.revoke group default tattoosignartist.library.use
+oxide.revoke group default tattoosignartist.admin
+oxide.grant group default tattoosignartist.native.use
+```
+
+### 3. Keep full access for administrators
+
+```text
+oxide.grant group admin tattoosignartist.use
+oxide.grant group admin tattoosignartist.native.use
+oxide.grant group admin tattoosignartist.library.use
+oxide.grant group admin tattoosignartist.admin
+```
+
+These examples assume your staff belong to the Oxide `admin` group. Use your actual staff group if different. Check individual and other inherited group grants as well: revoking access from `default` does not remove access granted elsewhere. Never grant the moderation permission to regular players.
+
+### Resulting access
+
+| Feature | Regular players | Administrators |
+| --- | --- | --- |
+| Own native editor — `/tattoo` or `/tsil native` | Yes | Yes |
+| Native session status — `/tsil native status` | Yes | Yes |
+| Custom image importing and Creative Studio — `/tsil gui` | No | Yes |
+| Personal Tattoo Library — `/tsil library` | No | Yes |
+| Moderation dashboard — `/tsil admin gui` | No | Yes |
+| Remote visual editing, custom imports, backups and library moderation | No | Yes |
+| Remote native editing — `/tsil admin native <player>` | No | Yes, within 2.5 m |
+| Global performance and cache diagnostics — `/tsil perf` | No | Yes |
+
+Players must be eligible to enter a native tattoo session; they finish or discard their work in Rust's own interface. The plugin does not grant Rust administrator status. Import bans and conflicting sessions still apply. This permission setup governs TattooSignArtist features, not tattoo sessions independently opened by Rust or other plugins.
+
+To additionally allow regular players to save and restore their native tattoos, grant `tattoosignartist.library.use` separately. Leave it revoked for a strictly native-editor-only player setup.
+
+![Rust's native tattoo editor](docs/images/native-editor.webp)
+
+*The native Rust editor opened through the plugin; separate from the Creative Studio.*
+
+See [Permissions](PERMISSIONS.md) and [Commands](COMMANDS.md) for more details.
 
 ## Essential commands
 
@@ -53,7 +124,7 @@ For optional native editing, set `EnableNative3D` to true, reload and grant `tat
 | `/tsil gui` | Creative Studio |
 | `/tsil library` | Personal Tattoo Library |
 | `/tsil help` | Personal command help |
-| `/tattoo` | Optional native editor |
+| `/tattoo`, `/tsil native` | Open your own native Rust tattoo editor (when enabled and permitted) |
 | `/tsil appearance` | Personal appearance diagnostics |
 | `/tsil admin gui` | Moderation dashboard |
 | `/tsil admin help` | Moderator command help |
